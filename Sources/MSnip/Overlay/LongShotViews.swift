@@ -42,6 +42,15 @@ final class LongShotBorderView: NSView {
 
     override var isFlipped: Bool { true }
 
+    static func accent(for style: StatusStyle) -> NSColor {
+        switch style {
+        case .ready, .finishedBottom: return MSnipUITheme.accent
+        case .stitching:              return MSnipUITheme.success
+        case .recording:              return MSnipUITheme.danger
+        case .warning:                return MSnipUITheme.warning
+        }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
 
@@ -53,14 +62,7 @@ final class LongShotBorderView: NSView {
         )
         guard captureRect.width > 8, captureRect.height > 8 else { return }
 
-        let accent: NSColor
-        switch statusStyle {
-        case .ready:          accent = MSnipUITheme.accent
-        case .stitching:      accent = MSnipUITheme.success
-        case .recording:      accent = MSnipUITheme.danger
-        case .warning:        accent = MSnipUITheme.warning
-        case .finishedBottom: accent = MSnipUITheme.accent
-        }
+        let accent = Self.accent(for: statusStyle)
 
         // 1) 外侧镂空高光边框（严丝合缝贴在采集区外沿，不污染内部像素）
         let frameRect = captureRect.insetBy(dx: -1.5, dy: -1.5)
@@ -186,92 +188,127 @@ final class LongShotBorderView: NSView {
     }
 }
 
-/// 右侧实时拼接长图清爽白底缩略预览卡片
+/// 预览面板尺寸在主线程决定，采集线程按它渲染预览窗口
+final class LongShotPreviewSpec: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cross = 0, long = 0
+
+    func update(crossPx: Int, longPx: Int) { lock.lock(); cross = crossPx; long = longPx; lock.unlock() }
+    var dims: (crossPx: Int, longPx: Int) { lock.lock(); defer { lock.unlock() }; return (cross, long) }
+}
+
+/// 实时拼接预览卡片：长图按固定宽度显示（不随长图变长而缩窄），自动跟随当前画面，
+/// 用与取景框同色的框标出这一帧截到了长图的哪里，侧边细条显示所见部分在整张长图中的位置
 final class LongShotPreviewView: NSView {
-    var previewImage: CGImage? { didSet { needsDisplay = true } }
-    var pixelWidth: Int = 0 { didSet { needsDisplay = true } }
-    var pixelHeight: Int = 0 { didSet { needsDisplay = true } }
-    var baseHeightPx: Int = 1
-    var isFollowingTail: Bool = false { didSet { needsDisplay = true } }
+    var preview: ScrollStitchPreview? { didSet { needsDisplay = true } }
+    /// 还没拼出预览时显示开始那一帧
+    var placeholderImage: CGImage? { didSet { needsDisplay = true } }
+    var accent: NSColor = MSnipUITheme.accent { didSet { needsDisplay = true } }
+    var axis: ScrollStitchAxis = .vertical { didSet { needsDisplay = true } }
+    var pixelSize: (width: Int, height: Int) = (0, 0) { didSet { needsDisplay = true } }
+
+    static let headerH: CGFloat = 27
+    static let footerH: CGFloat = 22
+    static let inset: CGFloat = 9
 
     override var isFlipped: Bool { true }
 
+    /// 图片区（视图坐标）：纵向时宽度固定，横向时高度固定
+    var imageArea: CGRect {
+        CGRect(x: Self.inset, y: Self.headerH, width: max(10, bounds.width - Self.inset * 2),
+               height: max(10, bounds.height - Self.headerH - Self.footerH))
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-
         MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 10)
-        ctx.saveGState()
 
         (L("长图预览") as NSString).draw(at: CGPoint(x: 10, y: 7), withAttributes: [
             .font: NSFont.systemFont(ofSize: 11.5, weight: .semibold),
             .foregroundColor: MSnipUITheme.inkPrimary
         ])
-        if pixelHeight > 0, baseHeightPx > 0 {
-            let ratio = Double(pixelHeight) / Double(max(1, baseHeightPx))
-            let badge = String(format: "%.1f×", ratio) as NSString
+        if let p = preview, p.viewLengthPx > 0 {
+            let badge = String(format: "%.1f×", Double(p.totalLengthPx) / Double(p.viewLengthPx)) as NSString
             let bAttrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .bold),
-                .foregroundColor: MSnipUITheme.success
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .bold), .foregroundColor: MSnipUITheme.success
             ]
             let bSz = badge.size(withAttributes: bAttrs)
             badge.draw(at: CGPoint(x: round(bounds.width - bSz.width - 10), y: 7.5), withAttributes: bAttrs)
         }
 
-        let viewport = CGRect(x: 9, y: 27, width: bounds.width - 18, height: bounds.height - 52)
+        let area = imageArea
+        ctx.saveGState()
+        ctx.addPath(CGPath(roundedRect: area, cornerWidth: 6, cornerHeight: 6, transform: nil))
         ctx.setFillColor(MSnipUITheme.subtleFill.cgColor)
-        ctx.addPath(CGPath(roundedRect: viewport, cornerWidth: 6, cornerHeight: 6, transform: nil))
         ctx.fillPath()
+        ctx.addPath(CGPath(roundedRect: area, cornerWidth: 6, cornerHeight: 6, transform: nil))
+        ctx.clip()
+        if let p = preview { drawPreview(p, in: area, ctx: ctx) } else if let img = placeholderImage { drawPlaceholder(img, in: area) }
+        ctx.restoreGState()
 
-        if let img = previewImage, img.width > 0, img.height > 0 {
-            let aspect = CGFloat(img.height) / CGFloat(img.width)
-            var drawW = viewport.width - 6
-            var drawH = drawW * aspect
-            if drawH > viewport.height - 6 {
-                drawH = viewport.height - 6
-                drawW = drawH / max(0.05, aspect)
-            }
-            let dst = CGRect(
-                x: round(viewport.midX - drawW * 0.5),
-                y: round(viewport.minY + 3),
-                width: max(2, round(drawW)),
-                height: max(2, round(drawH))
-            )
-            let nsImg = NSImage(cgImage: img, size: dst.size)
-            nsImg.draw(in: dst, from: .zero, operation: .copy, fraction: 1.0, respectFlipped: true, hints: nil)
-
-            if isFollowingTail, dst.height >= 40 {
-                // 超长图尾部跟随模式：顶部轻渐隐提示上方仍有内容，并绘制底部进度游标
-                let fadeH: CGFloat = min(18, dst.height * 0.14)
-                if let grad = CGGradient(
-                    colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                    colors: [MSnipUITheme.subtleFill.withAlphaComponent(0.92).cgColor, MSnipUITheme.subtleFill.withAlphaComponent(0.0).cgColor] as CFArray,
-                    locations: [0.0, 1.0]
-                ) {
-                    ctx.saveGState()
-                    ctx.clip(to: CGRect(x: dst.minX, y: dst.minY, width: dst.width, height: fadeH))
-                    ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: dst.minY), end: CGPoint(x: 0, y: dst.minY + fadeH), options: [])
-                    ctx.restoreGState()
-                }
-                let thumbH: CGFloat = max(16, min(36, dst.height * 0.22))
-                let trackRect = CGRect(x: dst.maxX - 4.5, y: dst.maxY - thumbH - 3, width: 2.5, height: thumbH)
-                ctx.setFillColor(MSnipUITheme.accent.withAlphaComponent(0.75).cgColor)
-                ctx.addPath(CGPath(roundedRect: trackRect, cornerWidth: 1.25, cornerHeight: 1.25, transform: nil))
-                ctx.fillPath()
-            }
-
-            ctx.setStrokeColor(MSnipUITheme.borderStrong.cgColor)
-            ctx.setLineWidth(1.0)
-            ctx.stroke(dst)
-        }
-
-        let dimStr = (pixelWidth > 0 ? "\(pixelWidth) × \(pixelHeight)" : L("等待画面…")) as NSString
+        let dimStr = (pixelSize.width > 0 ? "\(pixelSize.width) × \(pixelSize.height)" : L("等待画面…")) as NSString
         let dAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold),
-            .foregroundColor: MSnipUITheme.inkSecondary
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold), .foregroundColor: MSnipUITheme.inkSecondary
         ]
         let dSz = dimStr.size(withAttributes: dAttrs)
-        dimStr.draw(at: CGPoint(x: round((bounds.width - dSz.width) * 0.5), y: bounds.height - 19), withAttributes: dAttrs)
-        ctx.restoreGState()
+        dimStr.draw(at: CGPoint(x: round((bounds.width - dSz.width) * 0.5), y: bounds.height - 18), withAttributes: dAttrs)
+    }
+
+    private func drawPreview(_ p: ScrollStitchPreview, in area: CGRect, ctx: CGContext) {
+        let backing = max(1, window?.backingScaleFactor ?? 2)
+        let vertical = p.axis == .vertical
+        // 预览按图片区的像素尺寸渲染，1:1 画出才清晰
+        let imgW = CGFloat(p.image.width) / backing, imgH = CGFloat(p.image.height) / backing
+        let dst = CGRect(x: area.minX, y: area.minY, width: min(area.width, imgW), height: min(area.height, imgH))
+        NSImage(cgImage: p.image, size: NSSize(width: imgW, height: imgH))
+            .draw(in: CGRect(x: area.minX, y: area.minY, width: imgW, height: imgH), from: .zero, operation: .copy,
+                  fraction: 1.0, respectFlipped: true, hints: nil)
+
+        let ptPerPx = p.scale / backing
+        // 当前画面框：与取景框同色，半透明填充便于在深色内容上辨认
+        if let v = p.viewStartPx {
+            let a = CGFloat(v - p.windowStartPx) * ptPerPx, len = CGFloat(p.viewLengthPx) * ptPerPx
+            var box = vertical
+                ? CGRect(x: dst.minX, y: dst.minY + a, width: dst.width, height: len)
+                : CGRect(x: dst.minX + a, y: dst.minY, width: len, height: dst.height)
+            box = box.intersection(dst).insetBy(dx: 1, dy: 1)
+            if !box.isNull, box.width > 2, box.height > 2 {
+                ctx.setFillColor(accent.withAlphaComponent(0.12).cgColor)
+                ctx.fill(box)
+                ctx.setStrokeColor(accent.cgColor)
+                ctx.setLineWidth(2)
+                ctx.addPath(CGPath(roundedRect: box, cornerWidth: 3, cornerHeight: 3, transform: nil))
+                ctx.strokePath()
+            }
+        }
+        // 长图超出预览时，侧边细条显示所见部分（与当前画面）在整张长图中的位置
+        guard p.totalLengthPx > p.windowLengthPx else { return }
+        let total = CGFloat(p.totalLengthPx)
+        let track = vertical
+            ? CGRect(x: area.maxX - 5, y: area.minY + 3, width: 3, height: area.height - 6)
+            : CGRect(x: area.minX + 3, y: area.maxY - 5, width: area.width - 6, height: 3)
+        let span = vertical ? track.height : track.width
+        func seg(_ start: Int, _ length: Int) -> CGRect {
+            let a = CGFloat(start) / total * span, l = max(6, CGFloat(length) / total * span)
+            return vertical ? CGRect(x: track.minX, y: track.minY + min(a, span - l), width: track.width, height: l)
+                            : CGRect(x: track.minX + min(a, span - l), y: track.minY, width: l, height: track.height)
+        }
+        ctx.setFillColor(MSnipUITheme.inkSecondary.withAlphaComponent(0.18).cgColor)
+        ctx.addPath(CGPath(roundedRect: track, cornerWidth: 1.5, cornerHeight: 1.5, transform: nil)); ctx.fillPath()
+        ctx.setFillColor(MSnipUITheme.inkSecondary.withAlphaComponent(0.45).cgColor)
+        ctx.addPath(CGPath(roundedRect: seg(p.windowStartPx, p.windowLengthPx), cornerWidth: 1.5, cornerHeight: 1.5, transform: nil)); ctx.fillPath()
+        if let v = p.viewStartPx {
+            ctx.setFillColor(accent.cgColor)
+            ctx.addPath(CGPath(roundedRect: seg(v, p.viewLengthPx), cornerWidth: 1.5, cornerHeight: 1.5, transform: nil)); ctx.fillPath()
+        }
+    }
+
+    private func drawPlaceholder(_ img: CGImage, in area: CGRect) {
+        guard img.width > 0, img.height > 0 else { return }
+        let s = min(area.width / CGFloat(img.width), area.height / CGFloat(img.height))
+        let w = CGFloat(img.width) * s, h = CGFloat(img.height) * s
+        let dst = CGRect(x: area.minX + (area.width - w) * 0.5, y: area.minY, width: w, height: h)
+        NSImage(cgImage: img, size: dst.size).draw(in: dst, from: .zero, operation: .copy, fraction: 1.0, respectFlipped: true, hints: nil)
     }
 }
 
@@ -411,7 +448,7 @@ final class LongShotControlBarView: NSView {
         x += autoW + 8
 
         let axisSym = (axis == .vertical) ? "arrow.up.and.down" : "arrow.left.and.right"
-        let axisTip = (axis == .vertical) ? L("当前纵向长截图 · 点击切换为横向向右长截图") : L("当前横向长截图 · 点击切换为纵向向下长截图")
+        let axisTip = (axis == .vertical) ? L("当前纵向长截图 · 点击切换为横向长截图") : L("当前横向长截图 · 点击切换为纵向长截图")
         let undoTint = canUndoLast ? MSnipUITheme.inkPrimary : MSnipUITheme.inkSecondary.withAlphaComponent(0.35)
         let iconDefs: [(String, String, NSColor, Bool, Action)] = [
             (axisSym, axisTip, axis == .horizontal ? MSnipUITheme.accent : MSnipUITheme.inkPrimary, axis == .horizontal, .toggleAxis),
@@ -473,19 +510,8 @@ extension LongShotSession {
         self.borderPanel = bp
         self.borderView = bv
 
-        let prevW: CGFloat = 152
-        let prevH: CGFloat = min(max(190, appKitSel.height), 380)
-        let rightX = appKitSel.maxX + 12
-        let leftX = appKitSel.minX - prevW - 12
-        let prevX = (rightX + prevW + 8 <= screen.frame.maxX)
-            ? rightX
-            : (leftX >= screen.frame.minX + 8 ? leftX : screen.frame.maxX - prevW - 10)
-        let prevY = min(max(screen.visibleFrame.minY + 10, appKitSel.maxY - prevH), screen.visibleFrame.maxY - prevH - 10)
-        let prevFrame = NSRect(x: round(prevX), y: round(prevY), width: prevW, height: round(prevH))
-
-        let pp = makeLongShotPanel(frame: prevFrame, ignoresMouse: true)
-        let pv = LongShotPreviewView(frame: NSRect(origin: .zero, size: prevFrame.size))
-        pv.baseHeightPx = Int((localRect.height * scaleFactor).rounded())
+        let pp = makeLongShotPanel(frame: NSRect(x: 0, y: 0, width: 200, height: 260), ignoresMouse: true)
+        let pv = LongShotPreviewView(frame: NSRect(x: 0, y: 0, width: 200, height: 260))
         pp.contentView = pv
         self.previewPanel = pp
         self.previewView = pv
@@ -505,9 +531,44 @@ extension LongShotSession {
         self.controlPanel = cp
         self.controlView = cv
 
+        layoutPreviewPanel(axis: .vertical)
         bp.orderFrontRegardless()
         pp.orderFrontRegardless()
         cp.orderFrontRegardless()
+    }
+
+    /// 纵向时预览放在选区左右两侧、与选区同高；横向时放在选区上方或下方、与选区同宽。
+    /// 预览面板不进入采集画面（会话只采集选区，且自己的窗口已排除在外），但仍尽量不压住选区和操作栏
+    func layoutPreviewPanel(axis: ScrollStitchAxis) {
+        guard let panel = previewPanel, let view = previewView, let screen = targetScreen else { return }
+        let sel = NSRect(x: screen.frame.minX + captureLocalRect.minX, y: screen.frame.maxY - captureLocalRect.maxY,
+                         width: captureLocalRect.width, height: captureLocalRect.height)
+        let vis = screen.visibleFrame
+        let bar = controlPanel?.frame ?? .zero
+        var frame: NSRect
+        if axis == .vertical {
+            let w = min(320, max(220, round(sel.width * 0.45)))
+            let h = min(vis.height - 20, max(260, sel.height))
+            let rightX = sel.maxX + 12, leftX = sel.minX - w - 12
+            let x = rightX + w + 8 <= screen.frame.maxX ? rightX : (leftX >= screen.frame.minX + 8 ? leftX : screen.frame.maxX - w - 10)
+            let y = min(max(vis.minY + 10, sel.maxY - h), vis.maxY - h - 10)
+            frame = NSRect(x: round(x), y: round(y), width: w, height: round(h))
+        } else {
+            let w = min(vis.width - 20, max(320, sel.width)), h: CGFloat = 176
+            let x = min(max(vis.minX + 10, sel.minX), vis.maxX - w - 10)
+            let above = sel.maxY + LongShotBorderView.topBadgeSpace + 8
+            let candidates = [above, bar.minY - h - 8, sel.minY - h - 10]
+            let y = candidates.first { $0 >= vis.minY + 6 && $0 + h <= vis.maxY - 6 && !NSRect(x: x, y: $0, width: w, height: h).intersects(bar) }
+                ?? (vis.minY + 10)
+            frame = NSRect(x: round(x), y: round(y), width: round(w), height: h)
+        }
+        panel.setFrame(frame, display: false)
+        view.frame = NSRect(origin: .zero, size: frame.size)
+        view.axis = axis
+        let backing = max(1, screen.backingScaleFactor), area = view.imageArea
+        let crossPt = axis == .vertical ? area.width : area.height, longPt = axis == .vertical ? area.height : area.width
+        previewSpec.update(crossPx: Int((crossPt * backing).rounded(.down)), longPx: Int((longPt * backing).rounded(.down)))
+        view.needsDisplay = true
     }
 
     private func makeLongShotPanel(frame: NSRect, ignoresMouse: Bool) -> NSPanel {

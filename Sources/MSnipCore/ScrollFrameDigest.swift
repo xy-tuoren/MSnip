@@ -660,7 +660,7 @@ struct ScrollStripCanvas {
         return ctx.makeImage()
     }
 
-    static func makePreviewSlice(_ src: CGImage, maxWidthPx: Int = 340) -> CGImage {
+    static func makePreviewSlice(_ src: CGImage, maxWidthPx: Int = 480) -> CGImage {
         guard src.width > maxWidthPx else { return src }
         let ratio = CGFloat(maxWidthPx) / CGFloat(src.width)
         let ph = max(1, Int((CGFloat(src.height) * ratio).rounded()))

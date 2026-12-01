@@ -4,7 +4,8 @@ import Foundation
 import MSnipCore
 
 /// 长截图实时滚动拼接会话控制器：
-/// 管理穿透取景框、右侧实时缩略预览栏、底部非抢焦操作栏、`SCStream` 采样流与自动滚轮。
+/// 管理穿透取景框、实时预览栏（标出当前截到的位置）、底部非抢焦操作栏、`SCStream` 采样流与自动滚轮。
+/// 从开始位置往上、往下滚都能拼接（双向拼接器）
 @MainActor
 final class LongShotSession {
     enum Outcome {
@@ -20,7 +21,8 @@ final class LongShotSession {
 
     var onComplete: ((Outcome) -> Void)?
 
-    let stitcher = ScrollStitcher()
+    let stitcher = BidirectionalScrollStitcher()
+    let previewSpec = LongShotPreviewSpec()
     let sampler = RegionStreamSampler()
     let autoScroller = AutoScroller()
 
@@ -78,14 +80,12 @@ final class LongShotSession {
 
         self.fallbackInitialFrame = initialCroppedFrame
         if let initImg = initialCroppedFrame {
-            previewView?.previewImage = initImg
-            previewView?.pixelWidth = initImg.width
-            previewView?.pixelHeight = initImg.height
-            borderView?.statusStyle = .ready
-            borderView?.statusText = L("长截图 · 在框内向下滚轮 (%@ × %@)", initImg.width, initImg.height)
+            previewView?.placeholderImage = initImg
+            previewView?.pixelSize = (initImg.width, initImg.height)
+            setStatus(.ready, L("长截图 · 在框内上下滚动 (%@ × %@)", initImg.width, initImg.height))
         }
 
-        let stitcherRef = self.stitcher
+        let stitcherRef = self.stitcher, specRef = self.previewSpec
         let previewGate = PreviewThrottleGate(minInterval: 0.075)
         sampler.start(
             screen: screen,
@@ -94,10 +94,12 @@ final class LongShotSession {
             losslessBGRA: true,
             onFrameBackground: { [weak self] frame in
                 let step = stitcherRef.ingest(frame: frame)
-                guard step != .unchanged, step != .scrolledBackward else { return }
+                // 往回滚时画面位置也在变，预览框要跟着移动
+                guard step != .unchanged else { return }
                 let forcePreview = (step == .reachedHeightLimit)
+                let dims = specRef.dims
                 let preview = previewGate.shouldRender(force: forcePreview)
-                    ? stitcherRef.renderPreviewImage()
+                    ? stitcherRef.renderPreview(crossPx: dims.crossPx, longPx: dims.longPx)
                     : nil
                 Task { @MainActor [weak self] in
                     self?.applyStitchResult(step, preview: preview)
@@ -149,15 +151,14 @@ final class LongShotSession {
             stitcher.reset(axis: nextAxis)
             controlView?.axis = nextAxis
             controlView?.canUndoLast = false
-            borderView?.statusStyle = .ready
-            borderView?.statusText = nextAxis == .horizontal
-                ? L("横向长截图 · 在框内向右滑动页面拼接")
-                : L("纵向长截图 · 在框内向下滚轮拼接")
+            layoutPreviewPanel(axis: nextAxis)
+            setStatus(.ready, nextAxis == .horizontal
+                ? L("横向长截图 · 在框内左右滑动页面拼接")
+                : L("纵向长截图 · 在框内上下滚动拼接"))
+            previewView?.preview = nil
             if let initImg = fallbackInitialFrame {
-                previewView?.previewImage = initImg
-                previewView?.pixelWidth = initImg.width
-                previewView?.pixelHeight = initImg.height
-                previewView?.isFollowingTail = false
+                previewView?.placeholderImage = initImg
+                previewView?.pixelSize = (initImg.width, initImg.height)
             }
         case .undoLast:
             performUndoLastAppend()
@@ -179,50 +180,41 @@ final class LongShotSession {
             ToastHUD.show(message: L("暂无可撤回的上一段拼接"))
             return
         }
-        let sz = stitcher.outputSizePx
-        previewView?.previewImage = stitcher.renderPreviewImage() ?? fallbackInitialFrame
-        previewView?.pixelWidth = sz.width
-        previewView?.pixelHeight = sz.height
-        previewView?.isFollowingTail = Double(max(sz.width, sz.height)) / Double(max(1, min(sz.width, sz.height))) > 2.8
+        let sz = stitcher.outputSizePx, dims = previewSpec.dims
+        previewView?.preview = stitcher.renderPreview(crossPx: dims.crossPx, longPx: dims.longPx)
+        previewView?.pixelSize = (sz.width, sz.height)
         controlView?.canUndoLast = stitcher.canUndoAppend
-        borderView?.statusStyle = .ready
-        borderView?.statusText = L("已撤回上一段 · %@ × %@ px · 可继续滚动", sz.width, sz.height)
+        setStatus(.ready, L("已撤回上一段 · %@ × %@ px · 可继续滚动", sz.width, sz.height))
     }
 
-    private func applyStitchResult(_ step: ScrollStitcher.StepResult, preview: CGImage?) {
+    /// 取景框状态与预览里的当前画面框同色，一眼能对上
+    private func setStatus(_ style: LongShotBorderView.StatusStyle, _ text: String) {
+        borderView?.statusStyle = style
+        borderView?.statusText = text
+        previewView?.accent = LongShotBorderView.accent(for: style)
+    }
+
+    private func applyStitchResult(_ step: ScrollStitcher.StepResult, preview: ScrollStitchPreview?) {
         guard phase == .capturing else { return }
-        if let preview { previewView?.previewImage = preview }
+        if let preview { previewView?.preview = preview }
         let sz = stitcher.outputSizePx
-        previewView?.pixelWidth = sz.width
-        previewView?.pixelHeight = sz.height
-        let longSide = max(sz.width, sz.height), shortSide = max(1, min(sz.width, sz.height))
-        previewView?.isFollowingTail = Double(longSide) / Double(shortSide) > 2.8
+        previewView?.pixelSize = (sz.width, sz.height)
         controlView?.canUndoLast = stitcher.canUndoAppend
 
         switch step {
         case .initialized(let w, let h):
-            borderView?.statusStyle = .ready
-            borderView?.statusText = stitcher.axis == .horizontal
-                ? L("横向长截图 · 在框内向右滚动 (%@ × %@)", w, h)
-                : L("长截图 · 在框内向下滚轮 (%@ × %@)", w, h)
+            setStatus(.ready, stitcher.axis == .horizontal
+                ? L("横向长截图 · 在框内左右滚动 (%@ × %@)", w, h)
+                : L("长截图 · 在框内上下滚动 (%@ × %@)", w, h))
         case .appended:
             lastAppendTimestamp = ProcessInfo.processInfo.systemUptime
-            borderView?.statusStyle = .stitching
-            borderView?.statusText = L("正在拼接 · %@ × %@ px · ⌘Z 撤回 · ⌘↩ 完成", sz.width, sz.height)
-        case .mismatchLostOverlap:
+            setStatus(.stitching, L("正在拼接 · %@ × %@ px · ⌘Z 撤回 · ⌘↩ 完成", sz.width, sz.height))
+        case .mismatchLostOverlap, .lostWhileScrollingBack:
             autoScroller.stop()
-            borderView?.statusStyle = .warning
-            borderView?.statusText = L("⚠ 跨屏略快：往回滚可对齐，继续滚动自动续接")
-        case .lostWhileScrollingBack:
-            autoScroller.stop()
-            borderView?.statusStyle = .warning
-            borderView?.statusText = stitcher.axis == .horizontal
-                ? L("⚠ 已滚到开始截图的位置之前：往右滚回来即可继续")
-                : L("⚠ 已滚到开始截图的位置之前：往下滚回来即可继续")
+            setStatus(.warning, L("⚠ 跨屏略快：往回滚可对齐，继续滚动自动续接"))
         case .reachedHeightLimit:
             autoScroller.stop()
-            borderView?.statusStyle = .finishedBottom
-            borderView?.statusText = L("已达最大拼接长度 (%@ × %@ px)，请点击完成", sz.width, sz.height)
+            setStatus(.finishedBottom, L("已达最大拼接长度 (%@ × %@ px)，请点击完成", sz.width, sz.height))
         case .unchanged, .scrolledBackward:
             break
         }
@@ -237,12 +229,10 @@ final class LongShotSession {
                     let moved = self.stitcher.totalHeightPx > self.autoScrollStartHeightPx
                     self.autoScroller.stop()
                     if moved {
-                        self.borderView?.statusStyle = .finishedBottom
                         let size = self.stitcher.outputSizePx
-                        self.borderView?.statusText = L("✓ 已滚动到底部 · %@ × %@ px", size.width, size.height)
+                        self.setStatus(.finishedBottom, L("✓ 已滚动到底部 · %@ × %@ px", size.width, size.height))
                     } else {
-                        self.borderView?.statusStyle = .warning
-                        self.borderView?.statusText = L("⚠ 未检测到页面滚动：请确认窗口焦点或手动在框内滚轮")
+                        self.setStatus(.warning, L("⚠ 未检测到页面滚动：请确认窗口焦点或手动在框内滚轮"))
                     }
                 }
             }
@@ -280,7 +270,7 @@ final class LongShotSession {
         autoScroller.stop()
         FloatingTooltipHUD.hideAll()
         borderPanel?.orderOut(nil); previewPanel?.orderOut(nil); controlPanel?.orderOut(nil)
-        previewView?.previewImage = nil
+        previewView?.preview = nil; previewView?.placeholderImage = nil
         sampler.stop { [weak self, stitcher] in
             let image = stitcher.finishAndRender()
             Task { @MainActor [weak self] in self?.deliverExport(image, mode: mode) }
