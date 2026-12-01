@@ -54,7 +54,7 @@
 5. **日志只记事件不记内容**：失败路径用 `MSnipLog` 记录事件、计数、状态码与 `error:`；绝不传入截图内容、识别/翻译/剪贴板文本、API Key、接口地址或完整路径，也不在鼠标移动、逐帧编码等高频路径打日志。
 6. **界面文案走 `L()`**：用户可见文案写成 `L("中文原文")`，带参数的写成 `L("已复制 %@ 项", count)`（只用 `%@`，不要插值进键），并在 `Resources/en.lproj/Localizable.strings` 补英文；数量可能是 1 的英文译文写成 `item(s)`，`MSnipL10n.format` 会按它前面最近的数量参数自动变成 `1 item` / `3 items`；`swift run MSnipTests` 会拦下缺译、多余键、占位符不一致与仍含中文的译文。日志、发给模型的提示词、用于匹配或持久化的字符串不包 `L()`。固定宽度的按钮与分段控件用 `widthFitting(atLeast:)` / `fittingWidth` 给较长译文留位（`GeekTheme.drawText` 放不下时会先缩字到 82% 再截断，`GeekButton` 截断时自动补完整提示，分段控件放不下自动按文字宽度分配，这些只是兜底）。改完界面必须运行 `swift run MSnip --debug-render-settings <目录> --lang en`（中文去掉 `--lang en` 再跑一次）：它会离屏渲染各窗口并输出 `truncation-report-*.txt`，有任何截断时以退出码 2 结束，报告清零才算完成；新增窗口或弹窗时把它加进渲染清单。显示服务名用 `TranslationProviderProfile.displayName`（内置默认名随界面语言翻译），不要直接显示 `name`。
 7. **自绘控件要能用旁白和键盘操作**：设置窗口的 Geek 控件在 `Settings/GeekControlAccessibility.swift` 里提供旁白的类型、名称、值与按下 / 增减动作，以及键盘操作（系统打开「键盘导航」后 Tab 可达并显示焦点环，空格 / 回车触发，分段与滑块用方向键；鼠标按下时不接收焦点，不打断正在编辑的输入框）。新增可交互的自绘控件要在这里补齐；没有文字的控件由 `GeekAccessibility.linkRowLabels` 自动配上同一行左侧的标签，配不上时显式 `setAccessibilityLabel`。`--debug-render-settings` 发现缺名称或键盘 / 旁白操作失效时以退出码 6 结束，并输出 `a11y-report-*.txt`（类型｜名称｜值）供核对配对是否正确。
-8. **联网要写进隐私说明**：除用户自己配置的云服务外，新增任何网络请求都要同步更新 README 与 README_EN「会联网、上传截图或收集数据吗？」一节，并在设置里提供开关。
+8. **联网要写进隐私说明**：除用户自己配置的云服务外，新增任何网络请求都要同步更新 README.md 与 README_ZH.md「会联网、上传截图或收集数据吗？」一节，并在设置里提供开关。
 
 ## 4. 常用命令
 ```bash

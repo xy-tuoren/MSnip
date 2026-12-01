@@ -74,7 +74,7 @@
 
 ## 第一个公证版需要顺带做的事
 
-- **README：** 在 `README.md` 和 `README_EN.md` 里删掉 `xattr -cr` 和「ad-hoc 签名」相关的说明和常见问题，改成下载解压后直接打开。Homebrew 段落里「用 `xattr -cr` 清除隔离属性」那句也要删掉。
+- **README：** 在 `README.md` 和 `README_ZH.md` 里删掉 `xattr -cr` 和「ad-hoc 签名」相关的说明和常见问题，改成下载解压后直接打开。Homebrew 段落里「用 `xattr -cr` 清除隔离属性」那句也要删掉。
 - **Release 说明：** 写明从旧版本升级后，要重新授予一次「屏幕录制」和「辅助功能」，因为签名身份从 ad-hoc 换成了 Developer ID。
   - 如果系统设置里 MSnip 的开关是打开的但不生效，先用 − 删掉这一项，再重新添加。
   - 之后的版本不用再授权。

@@ -113,15 +113,20 @@ private func trackpadOffsets(maxOffset: Int, firstSpeeds: [Double], decay: Doubl
 }
 
 /// 逐帧喂给拼接器，分别返回正文与右缘滚动条区域里和标准答案不一致的行数；高度不同时都为 -1。
-/// 第一帧的位置就是开始截图的位置，之后往上滚到它之前的内容不应出现在长图里
-private func stitchMismatchRows(_ vp: ScrollTestViewport, offsets: [Int], scroller: Bool = false) -> (body: Int, zone: Int) {
-    let stitcher = ScrollStitcher()
+/// 单向拼接时第一帧的位置就是开始截图的位置，之后往上滚到它之前的内容不应出现在长图里；
+/// 双向拼接时长图应覆盖滚到过的最上方到最下方
+private func stitchMismatchRows(_ vp: ScrollTestViewport, offsets: [Int], scroller: Bool = false,
+                                bidirectional: Bool = false, pauses: Set<Int> = []) -> (body: Int, zone: Int) {
+    let single = ScrollStitcher(), both = BidirectionalScrollStitcher()
     for (i, offset) in offsets.enumerated() {
-        let settled = i < 2 || i >= offsets.count - 3   // 开始前和停住后滚动条已淡出
-        _ = stitcher.ingest(frame: vp.frame(offset, scrollerVisible: scroller && !settled))
+        let settled = i < 2 || i >= offsets.count - 3 || pauses.contains(i)   // 开始前、中途停顿和停住后滚动条已淡出
+        let frame = vp.frame(offset, scrollerVisible: scroller && !settled)
+        _ = bidirectional ? both.ingest(frame: frame) : single.ingest(frame: frame)
     }
-    let expected = vp.expected(from: offsets.first ?? 0, reachedOffset: offsets.max() ?? 0)
-    guard let out = stitcher.finishAndRender(), out.width == vp.width, out.height == expected.height else { return (-1, -1) }
+    let from = bidirectional ? (offsets.min() ?? 0) : (offsets.first ?? 0)
+    let expected = vp.expected(from: from, reachedOffset: offsets.max() ?? 0)
+    let rendered = bidirectional ? both.finishAndRender() : single.finishAndRender()
+    guard let out = rendered, out.width == vp.width, out.height == expected.height else { return (-1, -1) }
     let w = vp.width, rowBytes = w * 4, zoneBytes = (w - ScrollTestViewport.zoneWidth(w)) * 4
     let actual = ScrollTestRaster(width: w, height: out.height, background: CGColor(gray: 0, alpha: 1)) { ctx in
         ctx.scaleBy(x: 1, y: -1); ctx.translateBy(x: 0, y: -CGFloat(out.height))   // 撤销翻转，按原样画入
@@ -300,10 +305,52 @@ private func testTerminalOutput() {
     check(back.body == 0 && back.zone == 0, "往上滚过开始位置再滚回来，长图应与开始位置以下的整页逐像素一致：\(describe(back))")
 }
 
+/// 双向长截图：从中间开始，往上滚过开始位置的内容接在开头，再往下滚的内容接在末尾；
+/// 固定顶栏只在最上面出现一次，长图须与滚到过的整段页面逐像素一致
+private func testBidirectionalCapture() {
+    let bars = ScrollTestViewport(page: sparsePage { 80 + $0 * 67 % 90 }, height: 240, topBar: lightBar, bottomBar: darkBar)
+    let mid = bars.maxOffset / 2
+    var offsets = [mid, mid] + glide(from: mid, to: 0, speeds: [37, 43, 31], decay: 0.8) + [0, 0]
+    offsets += glide(from: 0, to: bars.maxOffset, speeds: [47, 59, 43], decay: 0.8) + [bars.maxOffset, bars.maxOffset]
+    let r1 = stitchMismatchRows(bars, offsets: offsets, bidirectional: true)
+    check(r1.body == 0 && r1.zone == 0, "带固定栏的页面从中间往上再往下，长图应与整页逐像素一致：\(describe(r1))")
+
+    let term = ScrollTestViewport(page: terminalPage(), height: 274)
+    var t = [1000, 1000] + glide(from: 1000, to: 200, speeds: [61, 83, 71], decay: 0.9)
+    t += glide(from: t.last!, to: term.maxOffset, speeds: [87, 113, 71], decay: 0.9) + [term.maxOffset, term.maxOffset]
+    let r2 = stitchMismatchRows(term, offsets: t, bidirectional: true)
+    check(r2.body == 0 && r2.zone == 0, "终端输出往上滚过开始位置的内容应接在开头，长图逐像素一致：\(describe(r2))")
+
+    let chat = ScrollTestViewport(page: sparsePage { 36 + $0 * 23 % 35 }, height: 240, topBar: lightBar, bottomBar: darkBar)
+    let up = [chat.maxOffset, chat.maxOffset] + glide(from: chat.maxOffset, to: 0, speeds: [57, 69, 45], decay: 0.82) + [0, 0, 0]
+    let r3 = stitchMismatchRows(chat, offsets: up, bidirectional: true)
+    check(r3.body == 0 && r3.zone == 0, "从页面底部只往上滚，长图应与整页逐像素一致：\(describe(r3))")
+
+    let scrolled = ScrollTestViewport(page: ScrollTestRaster(width: 320, height: 1300, background: CGColor(gray: 0.99, alpha: 1)) { ctx in
+        for (i, y) in stride(from: 14, to: 1280, by: 22).enumerated() {
+            drawTextLine(ctx, x: 12, y: y, chars: i % 4 == 0 ? 36 : 10 + i * 7 % 22, seed: 700 + i, color: CGColor(gray: 0.1, alpha: 1))
+        }
+    }, height: 240, topBar: lightBar)
+    // 最顶上几行只在滚到顶时看得见，那时滑块也在顶上；在顶上停一下滑块淡出，开头才是干净的（往下滚到底同理）
+    let m = scrolled.maxOffset / 2
+    var s = [m, m] + glide(from: m, to: 0, speeds: [51, 64], decay: 0.8)
+    let pause = Set(s.count..<(s.count + 3))
+    s += [0, 0, 0]
+    s += glide(from: 0, to: scrolled.maxOffset, speeds: [58, 51, 64], decay: 0.8) + [scrolled.maxOffset, scrolled.maxOffset, scrolled.maxOffset]
+    let r4 = stitchMismatchRows(scrolled, offsets: s, scroller: true, bidirectional: true, pauses: pause)
+    check(r4.body == 0 && r4.zone >= 0 && r4.zone <= 4, "双向拼接时浮层滚动条也不应残留：\(describe(r4))")
+
+    // 单向内容（只往下）用双向拼接器时结果不变
+    let down = stitchMismatchRows(bars, offsets: trackpadOffsets(maxOffset: bars.maxOffset, firstSpeeds: [41, 53, 37, 47], decay: 0.8),
+                                  bidirectional: true)
+    check(down.body == 0 && down.zone == 0, "只往下滚时双向拼接器应与单向结果一致：\(describe(down))")
+}
+
 func testScrollStitcherRealWorldPages() {
     testRepeatingSettingsList()
     testSparsePageWithBars()
     testDarkChatUnderLightBar()
     testOverlayScrollerRemoved()
     testTerminalOutput()
+    testBidirectionalCapture()
 }

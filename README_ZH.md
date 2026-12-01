@@ -1,0 +1,392 @@
+<div align="center">
+
+<img src="docs/msnip-icon.png" width="112" alt="MSnip 图标">
+
+# MSnip（麦截）
+
+<sub>麦截，取「Mac 截图」的谐音</sub>
+
+**约 3 MB 的原生 macOS 截图工具**
+
+截图标注 · 桌面贴图 · 滚动长截图 · 暂存架与拼图 · GIF / MP4 录屏 · OCR · 翻译 · 公式识别<br/>
+都在一个菜单栏应用里。截图默认不出本机，源码公开，个人免费。
+
+<p>
+  <a href="https://github.com/xy-tuoren/MSnip/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/xy-tuoren/MSnip?style=flat-square&label=release&color=0C6EF3"></a>
+  <a href="https://github.com/xy-tuoren/MSnip/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/xy-tuoren/MSnip/ci.yml?style=flat-square&label=CI"></a>
+  <a href="https://github.com/xy-tuoren/MSnip/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/xy-tuoren/MSnip?style=flat-square&color=E3B341"></a>
+  <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-111827?style=flat-square&logo=apple&logoColor=white">
+  <img alt="Swift" src="https://img.shields.io/badge/Swift-native-F05138?style=flat-square&logo=swift&logoColor=white">
+  <img alt="App size about 3 MB" src="https://img.shields.io/badge/app_size-~3_MB-6366F1?style=flat-square">
+  <img alt="Idle CPU 0%" src="https://img.shields.io/badge/idle_CPU-0%25-0EA5E9?style=flat-square">
+  <img alt="Zero dependencies" src="https://img.shields.io/badge/dependencies-0-10B981?style=flat-square">
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-PolyForm_Noncommercial-D97706?style=flat-square"></a>
+  <a href="https://linux.do/"><img alt="LINUX DO" src="https://img.shields.io/badge/LINUX_DO-Community-1677FF?style=flat-square"></a>
+</p>
+
+[**⬇️ 下载最新版**](https://github.com/xy-tuoren/MSnip/releases/latest) · [安装](#安装) · [操作实录](#操作实录) · [核心功能](#核心功能) · [对比](#和常见截图工具比较) · [快捷键](#快捷键) · [常见问题](#常见问题) · [English](README.md)
+
+</div>
+
+<br/>
+
+[![按 ⌥A 截下 TypeScript 报错面板，框出出错的表达式并加上箭头和说明，复制后在终端按 ⌘V，贴出的是这张截图的文件路径](docs/showcase/hero.gif)](docs/showcase/README.md)
+
+<p align="center"><sub>截下报错并标注，复制后在终端按 <code>⌘V</code> 直接贴出图片路径，Claude Code、Codex 可直接读取；在聊天软件与文档里按 <code>⌘V</code> 贴出的是原图。<a href="docs/showcase/README.md">查看完整操作实录</a></sub></p>
+
+## 安装
+
+### Homebrew（推荐，自动识别芯片且免除首次隔离提示）
+
+```bash
+brew tap xy-tuoren/msnip https://github.com/xy-tuoren/MSnip
+brew install --cask xy-tuoren/msnip/msnip
+```
+
+后续升级执行 `brew upgrade --cask msnip`（若 Homebrew 7+ 提示 untrusted tap，运行一次 `brew trust xy-tuoren/msnip`）。
+
+### 直接下载
+
+前往 [Releases](https://github.com/xy-tuoren/MSnip/releases/latest) 下载对应芯片压缩包（左上角苹果菜单 ›「关于本机」中写有 Apple M 为 Apple 芯片，Intel 为 Intel 芯片）：
+
+- `MSnip-v*-macOS-arm64.zip`：Apple 芯片（M1 及以上，Zip 约 1.5 MB / 解压约 3 MB）
+- `MSnip-v*-macOS-x86_64.zip`：Intel 芯片（Zip 约 1.7 MB / 解压 3.8 MB）
+
+解压拖入「应用程序」即可。安装包暂未经过 Apple 公证，浏览器下载后首次打开若提示「已损坏」或「无法验证开发者」，在终端执行一次 `xattr -cr /Applications/MSnip.app` 即可；后续发现新版本时，在菜单栏或设置窗左上角点击更新即可在应用内自动下载校验、覆盖并重启，无需再手动下载或再次执行命令行。
+
+> [!IMPORTANT]
+> 官方下载渠道只有 GitHub Releases 和 Homebrew。MSnip 对个人免费，如果你在别处为它付过钱，请向卖家申请退款。
+
+**系统与权限**：支持 macOS 14 Sonoma 及以上（Apple 离线翻译需 macOS 15+；macOS 12–13 请用 [v0.9.4](https://github.com/xy-tuoren/MSnip/releases/tag/v0.9.4)）。需授予**屏幕录制**权限；**辅助功能**权限可选（用于控件级吸附、识别编辑器内置终端与接管冲突热键）。支持简体中文 / English 界面切换。
+
+<details>
+<summary><b>从源码编译（可选）</b></summary>
+
+需要 Xcode Command Line Tools（`xcode-select --install`）：
+
+```bash
+git clone https://github.com/xy-tuoren/MSnip.git
+cd MSnip
+bash scripts/install.sh --rebuild
+```
+
+经常重新编译可先运行一次 `bash scripts/setup-cert.sh` 生成本机固定签名证书，后续升级无需重复授予系统权限。
+
+</details>
+
+## 操作实录
+
+以下动图均为 MSnip 实录（示例文档、图册、色卡与配置均为演示虚构数据，更多双语成片见 [docs/showcase](docs/showcase/README.md)）。
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a id="原位翻译"></a>
+      <b>原位翻译</b><br/>
+      <sub>框选英文文档按 <code>Y</code>，Apple 离线翻译将译文放回原段落位置；按住鼠标随时对照原文。</sub><br/><br/>
+      <img src="docs/showcase/translate.gif" width="100%" alt="框选英文 API 文档按 Y，中文译文按原来的段落位置显示，按住鼠标时显示原文"/>
+    </td>
+    <td width="50%" valign="top">
+      <a id="公式识别"></a>
+      <b>公式识别转 LaTeX</b><br/>
+      <sub>框选公式按 <code>⇧T</code> 识别为 LaTeX，左侧原图对照右侧实时排版与源码，核对后一键复制。</sub><br/><br/>
+      <img src="docs/showcase/latex.gif" width="100%" alt="框选 softmax 公式按 ⇧T，结果窗左侧是原图，右侧是公式预览和 LaTeX 源码"/>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a id="一键打码"></a>
+      <b>本机一键隐私打码</b><br/>
+      <sub>框选 <code>cat .env</code> 输出一键打码，密钥、邮箱与手机号自动马赛克遮盖，变量名依然清晰。</sub><br/><br/>
+      <img src="docs/showcase/stills/redaction.png" width="100%" alt="终端 .env 输出中的 API Key、邮箱和手机号已被马赛克遮住"/>
+    </td>
+    <td width="50%" valign="top">
+      <a id="滚动长截图"></a>
+      <b>滚动长截图</b><br/>
+      <sub>按 <code>⌥F</code> 框选滚动，右侧实时拼接 18 站日志且自动去重固定表头。<a href="docs/showcase/outputs/trail-log.png">查看完整长图</a></sub><br/><br/>
+      <img src="docs/showcase/scrolling-capture.webp" width="100%" alt="北岭日志滚到第 18 站，右侧同步拼接，最后展示导出的整张长图及首尾细节"/>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a id="多图拼接"></a>
+      <b>多图拼接与合并 PDF</b><br/>
+      <sub>三张地图从横排切到双列网格保存 PNG，也可切到「多页 PDF」合并导出。<a href="docs/showcase/outputs/coast-atlas.png">查看成品图册</a></sub><br/><br/>
+      <img src="docs/showcase/collage.webp" width="100%" alt="拼图窗口将三张沿岸地图从横排切到双列网格，然后点保存"/>
+    </td>
+    <td width="50%" valign="top">
+      <a id="录屏与裁剪"></a>
+      <b>录屏与首尾裁剪</b><br/>
+      <sub>按 <code>⌥R</code> 录下色卡切换，点剪刀拖动时间轴手柄裁剪首尾导出 MP4。<a href="docs/showcase/recording-test.zip?raw=true">离线测试页</a> · <a href="docs/showcase/outputs/swatch-recording.mp4?raw=true">成片 MP4</a></sub><br/><br/>
+      <img src="docs/showcase/record-and-trim.webp" width="100%" alt="框选测试卡，录下从苔绿到铜橙再到靛蓝的变化，随后在时间轴上裁剪首尾"/>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary><b>展开更多操作实录（表格识字 · 边录边画 · 顶部暂存架 · 菜单栏速览）</b></summary>
+<br/>
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a id="表格识字"></a>
+      <b>表格识字转 Markdown</b><br/>
+      <sub>框住表格按 <code>⌘O</code> 点「复制表格」，按原行列结构直接粘贴为 Markdown 表格。</sub><br/><br/>
+      <img src="docs/showcase/table-ocr.webp" width="100%" alt="框选三站巡检表，在识字窗口点「复制表格」，把三列数据粘贴到 Markdown 笔记"/>
+    </td>
+    <td width="50%" valign="top">
+      <a id="边录边画"></a>
+      <b>录屏实时标注（边录边画）</b><br/>
+      <sub>录制中开启标注工具圈出重点色值，支持常驻与 2.6s 激光渐隐，实时合成进导出视频。</sub><br/><br/>
+      <img src="docs/showcase/recording-ink.webp" width="100%" alt="用麦截画笔圈住靛蓝的色值，接着回放导出的视频，同一笔画保留在画面中"/>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a id="顶部暂存架"></a><a id="从菜单栏打开暂存架"></a>
+      <b>顶部暂存架按序多选</b><br/>
+      <sub>鼠标移至屏幕顶边滑出暂存架，按住 <code>⌘</code> 依次点选卡片生成 1、2、3 拼接顺序。</sub><br/><br/>
+      <img src="docs/showcase/top-shelf.webp" width="100%" alt="鼠标碰顶呼出暂存架，依次选中三张地图，右侧出现「拼图 (3)」按钮"/>
+    </td>
+    <td width="50%" valign="top">
+      <a id="从菜单栏找回最近截图"></a><a id="菜单栏入口"></a>
+      <b>从菜单栏找回最近截图</b><br/>
+      <sub>悬停菜单栏「最近截图」即可查看缩略图、时间与像素尺寸，单击直接复制回剪贴板。</sub><br/><br/>
+      <img src="docs/showcase/menu-bar.webp" width="100%" alt="单击麦截图标展开完整菜单，指针滑到「最近截图 (3)」并停住，右侧显示三张地图的缩略图、时间和尺寸"/>
+    </td>
+  </tr>
+</table>
+</details>
+
+<details>
+<summary><b>展开设置窗口预览（通用 · 快捷键 · 识字与翻译 · 模型与服务）</b></summary>
+<br/>
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a id="msnip-settings-general"></a>
+      <b>通用</b> · 外观、语言与截图保存位置<br/><br/>
+      <img src="docs/msnip-settings.png" width="100%" alt="明亮模式下的通用设置页，显示外观、语言与截图保存位置"/>
+    </td>
+    <td width="50%" valign="top">
+      <a id="msnip-settings-shortcuts"></a>
+      <b>快捷键</b> · 全局热键与截图内按键<br/><br/>
+      <img src="docs/msnip-settings-shortcuts.png" width="100%" alt="明亮模式下的快捷键设置页，显示全局热键与截图内按键"/>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a id="msnip-settings-ocr"></a>
+      <b>识字与翻译</b> · 截图翻译、文字识别与公式识别<br/><br/>
+      <img src="docs/msnip-settings-ocr.png" width="100%" alt="明亮模式下的识字与翻译设置页，显示截图翻译、文字识别与 LaTeX 公式识别"/>
+    </td>
+    <td width="50%" valign="top">
+      <a id="msnip-settings-services"></a>
+      <b>模型与服务</b> · 翻译服务列表与主备引擎配置<br/><br/>
+      <img src="docs/msnip-settings-services.png" width="100%" alt="明亮模式下的模型与服务设置页，显示翻译服务列表与当前选用的引擎"/>
+    </td>
+  </tr>
+</table>
+</details>
+
+## 核心功能
+
+MSnip 常驻菜单栏、不占程序坞，零第三方依赖，待机 CPU 为 0%，会话结束立即释放全屏图像与临时缓存。
+
+- **终端与 AI 助手无缝粘贴**：复制截图后，在终端及 IDE 内置终端按 `⌘V` 自动粘贴临时 PNG 路径供 Claude Code、Codex 直接读图；在微信、Slack、浏览器与访达中按 `⌘V` 则分别粘贴图片或文件。
+- **智能选区与多种截图**（`⌥A` 框选，单击定框、双击复制）：
+  - **自动吸附**：精准识别程序坞、菜单栏、窗口、按钮控件与闭合卡片，过滤网页和 Electron 透明包装层；滚轮或 `[` `]` 切换「控件 ↔ 区域 ↔ 窗口 ↔ 全屏」，按 `F` 对齐底层窗口；
+  - **单窗口 / 延时 / 全屏**：`⇧↩` 导出带原生透明阴影的独立窗口图；`⌥W`（1–60 秒倒计时圆环，点击立即截）方便截右键菜单与悬停态；`⌥S` 一键截取当前显示器（可设复制、保存或同时执行）；
+  - **美化与导出**：右上角圆钮调节圆角与外发光（`B` / `G`）；支持 PNG / JPG / HEIC / AVIF / BMP / TIFF、Retina 1× 保存与命名模板（如 `MSnip-{date}-{time}-{w}x{h}`），保存或录屏完成后右下角弹出可交互速览卡（可在设置中调整触发策略）。
+- **12 种圈记标注与本机隐私打码**：
+  - 矩形、椭圆、箭头、直线、画笔、荧光笔、自增序号 `①②③`、马赛克、高斯模糊、聚光灯、文字（含胶囊底色）、分段橡皮擦；支持控制柄二次编辑、`⌘C`/`⌘V`、`⌘D` 原地复制（序号自动递增）与 100 步撤销重做；
+  - **一键隐私打码**：在本机识别选区内的 API Key / JWT、邮箱、手机号、18 位身份证号、IPv4 地址和银行卡号并自动遮盖，`⌘Z` 一步撤回。
+- **桌面贴图、顶部暂存架与拼图工作室**：
+  - **桌面贴图**（`P` / `⌥T`）：8 向等比缩放、发光边框、原图实况文本划词、`⌘ + 拖拽` 直投 `.png` 文件、`P` 鼠标穿透、多张贴图边缘磁吸对齐与原位二次标注 / 裁剪 / 旋转；
+  - **顶部暂存架**（鼠标碰顶滑出 / 拖文件即弹 / `⌥Q`）：收纳最近截图、录屏、外部文件与剪贴板文本便签，支持点击复制、`⌘ + 单击` 按序多选与拖出分享；
+  - **多图拼接与 PDF**：横排、竖排、2–4 列网格拼接（可调画幅、间距、圆角、阴影、底色、角标与水印，画布内可直接二次标注），或一页一张合并为多页 PDF（支持原图尺寸 / A4 / Letter）。
+- **滚动长截图与 GIF / MP4 录屏**：
+  - **滚动长截图**（`⌥F` / 截图内按 `L`）：支持纵向与横向滚动，自动剥离固定顶底栏与侧边栏，`⌘Z` 撤回上一段，失步自动自愈；
+  - **区域录屏**（`⌥R` / 截图内按 `V`）：MP4 硬件 H.264 编码（标准 / 高清 / Retina 1:1 原画，30 / 60 / 跟随屏幕刷新率），支持系统声音内录、点击波纹与快捷键角标、**8 种实时标注工具（画笔 / 荧光笔 / 箭头 / 矩形 / 椭圆 / 步骤序号 / 胶囊文字 / 聚光灯 + 2.6s 激光渐隐与撤销重做）**，录完可无损裁剪首尾（空格预览）；GIF 含三档画质并采用 LZ4 磁盘流式暂存，长录不涨内存。
+- **OCR、原位翻译与 LaTeX 公式**（`⌥E` / `⌥D`）：
+  - **翻译**：段落级原位翻译（按住鼠标对照原文）与双栏流式翻译；内置 Apple 离线翻译（macOS 15+），支持 OpenAI Chat / Responses、Anthropic Messages、Gemini 协议及 DeepSeek、智谱、通义、豆包、Kimi、Ollama 与自定义中转（支持主备故障切换），以及腾讯、百度、有道、DeepL；API Key 可存入系统钥匙串；
+  - **OCR**：静默复制（默认）、双栏对照两种模式；支持 Apple 离线识别、视觉大模型、百度、腾讯、有道及自定义 HTTP 接口（兼容 Umi-OCR / PaddleOCR / RapidOCR），支持表格转 Markdown / TSV 与二维码 / 条码识别；
+  - **公式**：支持视觉大模型、SimpleTex、Mathpix 与离线基础识别（分式、上下标与希腊字母建议用前三种），离线 MathML 即时预览、联网 KaTeX 精排。
+
+## 和常见截图工具比较
+
+> 根据各产品官网整理（2026 年 11 月下旬），价格按官网原价。「—」表示官网未提及或不支持。如有出入欢迎[提 Issue](https://github.com/xy-tuoren/MSnip/issues) 指正。
+
+| | macOS 自带 | Shottr | Snipaste | CleanShot X | PixPin | **MSnip** |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **价格** | 免费 | 可免费使用，买断 $12 | 个人免费，Pro $8.99 起 | 买断 $35（含 1 年更新） | 基础免费，会员 ¥80/年 | **个人与非商用免费** |
+| **平台** | macOS | macOS | Windows / macOS / Linux | macOS | Windows / macOS | macOS |
+| **源码公开** | — | — | — | — | — | **✓** |
+| **桌面贴图** | — | ✓ | ✓ | ✓ | ✓ | **✓** |
+| **滚动长截图** | — | ✓ | — | ✓ 纵向 + 横向 | ✓ | **✓ 纵向 + 横向** |
+| **录屏** | ✓ 视频 | — | — | ✓ 视频 + GIF | ✓ 视频 + GIF | **✓ MP4 + GIF，MP4 可裁剪** |
+| **文字识别（OCR）** | 用「预览」打开后可用 | ✓ | ✓ Pro | ✓ | ✓ | **✓ 离线，也可接云服务** |
+| **截图翻译** | 用「预览」打开后可用 | — | — | — | ✓ 会员 | **✓ 离线，也可接大模型** |
+| **公式转 LaTeX** | — | — | — | — | ✓ 会员 | **✓ 需自配识别服务** |
+| **自动识别并打码敏感信息** | — | — | — | — | ✓ | **✓** |
+| **终端里粘贴为图片路径** | — | — | — | — | — | **✓** |
+
+- **按需选择**：只需要基础截图贴图选系统自带或 Snipaste；需要云空间与团队分享链接选 CleanShot X；需要跨 Windows + Mac 选 Snipaste 或 PixPin；如果希望在**一个约 3 MB、无账号无遥测的纯原生应用**里同时拥有长截图、录屏裁剪、离线 OCR/翻译、公式识别、一键打码与终端 AI 贴图路径，MSnip 正好适合。
+
+## 快捷键
+
+内置 4 套全局预设，也可自由录制；「设置 › 快捷键」支持扫描冲突并优先接管。
+
+| 动作 | 左手双键（默认） | 数字双键 | F 键单键 | 经典三键 |
+| :--- | :---: | :---: | :---: | :---: |
+| **区域截图** | `⌥A` | `⌃1` | `F1` | `⌃⌘A` |
+| **桌面贴图** | `⌥T` | `⌃2` | `F2` | `⌃⌘T` |
+| **截取当前全屏** | `⌥S` | `⌃3` | `F3` | `⌃⌘S` |
+| **截图翻译** | `⌥D` | `⌃4` | `F4` | `⌃⌘D` |
+| **快捷识字（OCR）** | `⌥E` | `⌃5` | `F5` | `⌃⌘E` |
+| **区域录屏（GIF / MP4）** | `⌥R` | `⌃6` | `F6` | `⌃⌘R` |
+| **延时截图** | `⌥W` | `⌃7` | `F7` | `⌃⌘W` |
+| **滚动长截图** | `⌥F` | `⌃8` | `F8` | `⌃⌘G` |
+| **顶部暂存架** | `⌥Q` | `⌃9` | `F9` | `⌃⌘K` |
+| 公式识别 / 显隐贴图 / 重截上次选区 | 可自由绑定 | 可自由绑定 | 可自由绑定 | 可自由绑定 |
+
+<details>
+<summary><b>展开截图界面与桌面贴图内的单键操作</b></summary>
+
+#### 截图界面（单键均可在设置里修改）
+
+| 按键 / 手势 | 功能 |
+| :--- | :--- |
+| 移动鼠标 / 滚轮 / `[` `]` | 自动吸附，并在「控件 ↔ 区域 ↔ 窗口 ↔ 全屏」之间切换 |
+| `Enter` / `C` / 双击选区 | 复制到剪贴板并完成（`⇧⌘C` / `⌥↩` 强制附带临时文件路径） |
+| `S` / `⌘S`（加 `⇧` 为另存为） | 保存到默认目录 / 弹出另存为窗口 |
+| `P` | 钉到桌面 |
+| `F` / `⇧↩`（加 `⌥` 为单窗口） | 对齐底层窗口 / 截取带阴影的单窗口 |
+| `B` / `G`（或右上角圆钮滚轮） | 调节圆角 / 调节外发光（加 `⌥` 归零） |
+| `1`–`9` / `R` `A` `D` `W` `N` `M` `E` | 矩形 / 椭圆、箭头、画笔 / 荧光笔、文字、序号、马赛克 / 模糊、聚光灯、橡皮擦 |
+| `T` / `⇧T` / `Y` | 识字（默认静默复制）/ 公式识别 / 原位翻译（加 `⌥` 打开双栏窗口） |
+| `L` / `V` | 滚动长截图 / 区域录屏 |
+| `Z` / `X` / `I` / `Tab` | 像素测距 / 复制坐标 / 取色 / 切换色值格式 |
+
+#### 桌面贴图
+
+| 按键 / 手势 | 功能 |
+| :--- | :--- |
+| 拖动四角或四边 | 等比缩放 |
+| 滚轮 / `⌘ + 滚轮` / `⌥ + 滚轮` | 缩放 / 透明度 / 外发光强度 |
+| 划词 / 拖动空白处 / `⌥ + 拖动` | 选取原图文字；拖动时自动吸附对齐（按住 `⌥` 临时关闭） |
+| `⌘ + 拖拽` | 把图片当作 `.png` 文件拖进聊天窗口、浏览器或访达 |
+| `⌘S` / `⇧⌘S` / 悬浮条上的 `↓` | 保存到默认目录 / 另存为 |
+| `E` / `C` / `R` / `H` / `P` | 标注 / 裁剪 / 顺时针旋转 90° / 水平翻转 / 鼠标穿透 |
+| `T` / `Y` / `Esc` | 提取文字 / 翻译 / 关闭贴图 |
+
+</details>
+
+## 常见问题
+
+<details>
+<summary><strong>首次打开提示「已损坏，无法打开」或「无法验证开发者」？</strong></summary>
+
+安装包目前还没有经过 Apple 公证，macOS 会给从浏览器下载的文件加上隔离标记。在终端执行一次 `xattr -cr /Applications/MSnip.app` 就能正常打开。用 Homebrew 安装或从源码编译不会遇到这个提示。
+
+</details>
+
+<details>
+<summary><strong>升级后需要重新授予「屏幕录制」和「辅助功能」权限吗？</strong></summary>
+
+日常使用和重启电脑都不会丢失权限。如果你经常从源码重新编译，先运行一次 `bash scripts/setup-cert.sh` 生成本机固定证书，之后每次 `bash scripts/install.sh --rebuild` 升级都不用重新授权。
+
+</details>
+
+<details>
+<summary><strong>会联网、上传截图或收集数据吗？</strong></summary>
+
+不会上传截图，也不收集任何数据。MSnip 没有账号、没有埋点。截图、标注、打码、Apple 离线 OCR、二维码识别、长截图、录屏和 Apple 离线翻译都在本机完成。只有三种情况会发出网络请求：
+
+- 你在「设置 › 模型与服务」里配置了云端翻译、OCR 或公式服务并使用时，请求直接发往你填写的接口；
+- 打开公式识别结果窗口时，会从 jsDelivr 下载固定版本、带完整性校验的 KaTeX 排版脚本，不上传任何公式内容；没有网络时自动改用离线 MathML 显示；
+- 检查与安装更新：仅在打开设置窗口（或点击设置窗左上角版本号）时向 GitHub 读取最新公开版本号，请求里只有 MSnip 的版本号，常驻菜单栏时不会后台联网；有新版本时设置窗左上角版本号会高亮提示，菜单顶部也会出现「更新到 …」。仅在你主动点击更新时，才会从 GitHub Releases 下载对应架构的安装包并在本机校验 SHA-256 摘要与代码签名后替换重启（Homebrew 安装仍提示 `brew upgrade --cask msnip`）。
+
+为了方便排查问题，MSnip 会在本机 `~/Library/Logs/MSnip` 记录运行事件和错误码（不含截图、识别或翻译内容、密钥与接口地址，总量约 1 MB 以内），只有你在「设置 › 通用」里点「复制诊断信息」时才会被复制出来。
+
+</details>
+
+<details>
+<summary><strong>已经装了 Snipaste / PixPin 等截图工具，会冲突吗？</strong></summary>
+
+可能会抢同一组快捷键。MSnip 的「设置 › 快捷键」可以扫描冲突，并让 MSnip 优先接管，也可以换成另一套预设或自己录制。
+
+</details>
+
+<details>
+<summary><strong>为什么只有约 3 MB？</strong></summary>
+
+很多截图工具会自带 Electron / Qt 运行时、浏览器内核或 `ffmpeg`。MSnip 只用 macOS 自带的框架（AppKit、ScreenCaptureKit、Vision、VideoToolbox、Accelerate、Translation），编译时按体积优化并裁掉无用符号，应用图标也是程序生成的 40 KB 调色板矢量图。打包脚本会检查体积，超过上限就不允许出包。
+
+</details>
+
+<details>
+<summary><strong>可以商用吗？为什么不是 MIT？</strong></summary>
+
+MSnip 采用 PolyForm Noncommercial 1.0.0 协议：源码公开，个人学习、研究和非商业使用免费，但不允许直接售卖、换皮分发或集成到付费产品里。需要商业授权请[提 Issue](https://github.com/xy-tuoren/MSnip/issues) 联系作者。
+
+</details>
+
+<details>
+<summary><strong>自动化调用、架构与性能指标（Raycast / URL Scheme / 源码开发）</strong></summary>
+
+#### URL Scheme 与命令行唤起
+
+支持 Raycast、Alfred、快捷指令与脚本调用（外部触发全屏截图会先打开确认界面，防止第三方程序借用屏幕录制权限静默抓屏）：
+
+```bash
+open "msnip://capture"     # 也支持 translate、ocr、silent-ocr、shelf、long、record、pin、settings
+# 已运行实例也可通过命令行参数唤起：MSnip --enter=ocr|shelf|long|video|pin
+```
+
+#### 构建与目录结构
+
+零第三方依赖：核心算法与数据模型位于 `MSnipCore`（独立可测），AppKit 接入层位于 `MSnip`；CI 守门单文件 `≤ 800` 行并运行 770+ 项单测断言。
+
+```bash
+swift build                          # 编译检查
+swift run MSnipTests                 # 运行全部单元测试
+bash scripts/bundle.sh               # 打包本机架构版本（约 3 MB）
+bash scripts/bundle.sh --arch x86_64 # 交叉编译 Intel 版本（≤ 4 MB）
+```
+
+```text
+Sources/
+├── MSnipCore/      # 几何与吸附探测、标注模型、图像渲染、长图拼接、GIF / MP4 编码、OCR 与翻译配置
+├── MSnip/          # 菜单栏、截图界面、贴图、暂存架、拼图、录屏、OCR / 翻译窗口与设置
+└── MSnipTests/     # 不依赖外部框架的单元测试
+scripts/            # bundle.sh / generate-icon.swift / install.sh / notarize.sh / setup-cert.sh / update-cask.sh
+```
+
+#### 体积与性能实测
+
+| 项目 | 数值 | 说明 |
+| :--- | :--- | :--- |
+| Apple 芯片版（arm64） | 约 3.0 MB（Zip 1.5 MB） | 打包脚本硬上限 3.5 MB |
+| Intel 版（x86_64） | 3.8 MB（Zip 1.7 MB） | 打包脚本硬上限 4 MB |
+| 应用图标 | 40 KB | 纯代码生成的现代 PNG 图标集 |
+| 第三方依赖 / 待机 CPU | 0 / 0% | 纯事件驱动零轮询；截图与录屏结束立即释放位图与临时文件 |
+| 覆盖层交互刷新率 | 跟随显示器 | ProMotion 屏幕最高 120Hz |
+
+</details>
+
+## 反馈、鸣谢与许可协议
+
+- 遇到问题或有建议欢迎[提 Issue](https://github.com/xy-tuoren/MSnip/issues)（附上「设置 › 通用 › 复制诊断信息」能更快定位）；如果 MSnip 帮到了你，欢迎点个 ⭐ Star。
+- 感谢 [LINUX DO](https://linux.do/) 社区各位佬友的反馈、建议与支持，也感谢 macOS 效率工具生态里众多优秀作品带来的启发。
+- **许可协议**：采用 [PolyForm Noncommercial License 1.0.0](LICENSE)（SPDX：`PolyForm-Noncommercial-1.0.0`，源码公开，非 OSI 开源协议）——**允许**个人学习、研究与非商业免费使用、编译及保留声明的非商业分享；**禁止**未经作者书面授权的任何商业售卖、换皮分发或集成至付费产品/服务；**商业授权**请通过 [GitHub Issues](https://github.com/xy-tuoren/MSnip/issues) 联系。
+
+## Star History
+
+<a href="https://www.star-history.com/#xy-tuoren/MSnip&Date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=xy-tuoren/MSnip&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=xy-tuoren/MSnip&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=xy-tuoren/MSnip&type=Date" />
+ </picture>
+</a>

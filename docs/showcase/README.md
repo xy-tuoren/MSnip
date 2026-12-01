@@ -89,4 +89,4 @@ One click masks the demo API key, email address and phone number while keeping t
 | 0:23 | 逐页查看合并后的 PDF / Preview the merged PDF | [分页预览 / PDF pages](stills/pdf-pages.png) |
 | 0:29 | 切换色卡、圈出色值并裁剪录屏 / Switch swatches, circle the hex code and trim the recording | [时间轴 / Timeline](stills/trim-timeline.png) |
 
-[项目首页](../../README.md) · [English project README](../../README_EN.md)
+[Project README](../../README.md) · [简体中文首页](../../README_ZH.md)
