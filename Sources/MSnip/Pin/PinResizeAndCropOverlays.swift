@@ -263,6 +263,7 @@ extension PinWindow {
     func endResizeDrag() {
         guard resizeState.activeEdge != nil else { return }
         resizeState.activeEdge = nil; resizeState.chromeView?.activeResizeBadge = nil
+        settleAfterUserMove()
         if let cp = currentContentMousePoint() { _ = handleResizeHover(contentPoint: cp) }
         else { resizeState.hoveredEdge = nil; resizeState.chromeView?.hoveredEdge = nil; NSCursor.arrow.set() }
         if let chrome = resizeState.chromeView { invalidateCursorRects(for: chrome) }

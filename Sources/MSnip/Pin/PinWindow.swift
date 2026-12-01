@@ -144,12 +144,25 @@ final class PinWindow: NSPanel {
         hoverBarPanel.barView.onDragEnd = { [weak self] in
             guard let self else { return }
             self.isDraggingFromBar = false
+            self.settleAfterUserMove()
             self.reconcileHoverFromCurrentMouse()
         }
 
         let menu = buildContextMenu()
         pinContentView.menu = menu
         pinContentView.liveTextView.menu = menu
+    }
+
+    /// 拖动、拉伸贴图时不让 AppKit 把顶边夹回菜单栏下方：系统只在竖直方向做这个约束，
+    /// 上下排列的两块屏之间往上拖时贴图会卡在下屏菜单栏处，鼠标到了上屏贴图也过不去（左右排列不受影响）
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        isActivelyDraggingOrResizing ? frameRect : super.constrainFrameRect(frameRect, to: screen)
+    }
+
+    /// 松手后按落点补做一次系统约束：顶边停在菜单栏里时现在就挪下来，免得下次点贴图（会重新置前）时才突然跳一下
+    func settleAfterUserMove() {
+        let settled = constrainFrameRect(frame, to: screen)
+        if settled != frame { setFrame(settled, display: true) }
     }
 
     override var canBecomeKey: Bool { true }
@@ -216,7 +229,7 @@ final class PinWindow: NSPanel {
 
         case .leftMouseUp:
             if resizeState.activeEdge != nil { endResizeDrag(); return }
-            if isDraggingWindow { isDraggingWindow = false; reconcileHoverFromCurrentMouse(); return }
+            if isDraggingWindow { isDraggingWindow = false; settleAfterUserMove(); reconcileHoverFromCurrentMouse(); return }
             super.sendEvent(event)
 
         case .keyDown:
