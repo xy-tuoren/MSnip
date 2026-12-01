@@ -63,6 +63,8 @@ public final class ScrollStitcher: @unchecked Sendable {
         var lostTravel: Int? = 0
         /// 回看认出的位置离预测超过一屏时，跳之前的位置与方向。下一帧接不上就当这一跳不成立（多半是重复内容）
         var jumpedFrom: (top: Int?, sign: Int)?
+        /// 跟丢前一帧的位移，用来估计跟丢那一下滚了多远
+        var lostStep = 0
     }
     private var view = ViewTrack()
 
@@ -286,8 +288,21 @@ public final class ScrollStitcher: @unchecked Sendable {
                 if let at = view.lostAt, let travel = view.lostTravel { pastFrontier = at + travel > frontierOffset + h / 2 }
                 if rec.dy >= 24, view.lostSign >= 0 || pastFrontier {
                     resyncDigest = nil
-                    let result = applySelfResync(resyncBase: resync, currFrame: frame, currDigest: digest, dy: rec.dy)
+                    // 跟丢那一帧和最新帧之间只隔着一片空白时，位移只能落在「重叠部分两边都没有文字」的范围里，
+                    // 按惯性估一个最接近的接上；找不到才当作一下滚过了整屏、首尾直接相接（空白会被拉长）
+                    let travelBefore = view.lostTravel.map { $0 - rec.dy }
+                    let result: StepResult
+                    if let travelBefore, let jump = inferredBlankJump(
+                        from: latest, to: resync, estimate: estimatedLostStep(after: rec.dy) + travelBefore
+                    ) {
+                        result = applyInferredJump(base: resync, jump: jump, currFrame: frame, currDigest: digest,
+                                                   currDy: rec.dy, margins: rec.margins)
+                    } else {
+                        result = applySelfResync(resyncBase: resync, currFrame: frame, currDigest: digest, dy: rec.dy)
+                    }
                     noteView(totalHeightPxUnlocked - h)
+                    // 刚接回时上一帧位置未知，速度却已量到：留给下一次跟丢时估计位移
+                    view.step = max(-h, min(h, rec.dy)); view.moveSign = 1
                     return result
                 }
             } else {
@@ -307,7 +322,7 @@ public final class ScrollStitcher: @unchecked Sendable {
         resyncDigest = ScrollFrameDigest.build(for: frame, detach: true)
         if !view.lost {
             let from = view.jumpedFrom ?? (view.top, view.moveSign)
-            view.lost = true; view.lostAt = from.top; view.lostSign = from.sign; view.lostTravel = 0
+            view.lost = true; view.lostAt = from.top; view.lostSign = from.sign; view.lostTravel = 0; view.lostStep = view.step
             if view.jumpedFrom != nil { lostEstimate = from.top }
         }
         view.top = lostEstimate; view.step = 0; view.jumpedFrom = nil
@@ -433,6 +448,43 @@ public final class ScrollStitcher: @unchecked Sendable {
                 canvas.appendBodyStrip(from: current, y: safeTop, height: currSpan, width: w, alternate: anchor, alternateShift: dy, alternateBody: body)
             }
         }
+    }
+
+    /// 跟丢那一下的位移估计：前后都在滚时取前后两帧位移的几何平均；跟丢那一帧才开始甩动时，
+    /// 惯性逐帧减速，按下一帧位移的约 1.2 倍倒推
+    private func estimatedLostStep(after post: Int) -> Int {
+        let prior = view.lostStep
+        if prior > 0, prior * 2 >= post { return Int((Double(prior) * Double(post)).squareRoot().rounded()) }
+        return Int((Double(post) * 1.2).rounded())
+    }
+
+    /// 两帧重叠部分一片空白时对不上，但位移并非任意：只能是让重叠部分在两边都没有文字和边缘的值。
+    /// 在这些值里取离估计最近的一个；一个也没有（真的跳过了一整屏，或重叠处有对不上的内容）时返回 nil
+    private func inferredBlankJump(from latest: ScrollFrameDigest, to lost: ScrollFrameDigest, estimate: Int) -> Int? {
+        let top = lockedTopFixed, bottom = frameHeightPx - lockedBottomFixed, workH = bottom - top
+        guard workH >= 32, estimate > 0 else { return nil }
+        let maxDy = workH - max(20, workH * 12 / 100)
+        // 估计已超出能重叠的范围时，多半真的一下滚过了整屏，中间内容没截到，照旧首尾相接
+        guard maxDy >= 1, estimate <= maxDy else { return nil }
+        var best: Int?
+        for dy in 1...maxDy {
+            var blank = true
+            for y in top..<(bottom - dy) where latest.rows[y + dy].grad >= 3 || lost.rows[y].grad >= 3 { blank = false; break }
+            if blank, best.map({ abs(dy - estimate) < abs($0 - estimate) }) ?? true { best = dy }
+        }
+        guard let found = best, abs(found - estimate) <= max(16, estimate / 4) else { return nil }
+        return found
+    }
+
+    /// 按推算的位移先接上跟丢的那一帧，再按实测位移接上当前帧
+    private func applyInferredJump(base: ScrollFrameDigest, jump: Int, currFrame: CGImage, currDigest: ScrollFrameDigest,
+                                   currDy: Int, margins: (matchTop: Int, matchBottom: Int, stickyTop: Int, stickyBottom: Int)) -> StepResult {
+        let previousHeight = totalHeightPxUnlocked
+        if pendingDy > 0 { commitPendingAsKeyframe() }
+        let locked = (matchTop: lockedTopFixed, matchBottom: lockedBottomFixed, stickyTop: lockedTopFixed, stickyBottom: lockedBottomFixed)
+        if processForwardMatch(frame: base.image, digest: base, dy: jump, margins: locked) == .reachedHeightLimit { return .reachedHeightLimit }
+        _ = processForwardMatch(frame: currFrame, digest: currDigest, dy: pendingDy + currDy, margins: margins)
+        return finishAppend(previousHeight: previousHeight)
     }
 
     private func applySelfResync(resyncBase: ScrollFrameDigest, currFrame: CGImage, currDigest: ScrollFrameDigest, dy: Int) -> StepResult {

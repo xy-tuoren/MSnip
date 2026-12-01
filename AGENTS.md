@@ -11,7 +11,7 @@
   - `ImageTransform.swift`：无损旋转 / 翻转 / 裁切与多张贴图的边缘磁吸对齐（保留原图色彩空间）。
   - `Annotation.swift` / `Document.swift`：12 种工具模型、控制柄、分段橡皮擦与 100 步 CoW 快照撤销/重做栈。
   - `AnnotationRenderer.swift` / `BackdropBeautifier.swift` / `ImageCollageStitcher.swift`：`CGContext` + `Accelerate/vImage` SIMD 高清渲染、衬底美化、多图拼接与合并 PDF（导出缩放 `CollageExportSizing` 与 PDF 纸张版面 `CollagePDFPageLayout` 由导出和预览共用，所见即所得）。
-  - `ScrollFrameDigest.swift` / `ScrollStitcher.swift` / `ScrollOverlapVerifier.swift` / `ScrollRevisitIndex.swift`：抗侧边栏/Sticky 栏的滚动长图拼接与失步自愈状态机；回看已截内容时按逐行特征认出位置，不重复拼接（只在按上一帧位置预测的落点附近找，重复的列表和表格不会被误认成回看而停止拼接）；跟丢后按相邻帧位移推算位置、记下跟丢前的方向，往上滚过开始截图的位置时不会把那里的内容接到末尾；拼接时逐行去掉右缘浮层滚动条的滑块。
+  - `ScrollFrameDigest.swift` / `ScrollStitcher.swift` / `ScrollOverlapVerifier.swift` / `ScrollRevisitIndex.swift`：抗侧边栏/Sticky 栏的滚动长图拼接与失步自愈状态机；回看已截内容时按逐行特征认出位置，不重复拼接（只在按上一帧位置预测的落点附近找，重复的列表和表格不会被误认成回看而停止拼接）；跟丢后按相邻帧位移推算位置、记下跟丢前的方向，往上滚过开始截图的位置时不会把那里的内容接到末尾；跟丢的那一帧与最新帧之间只隔着一片空白时（留白多的页面快滚），只在「重叠部分两边都没有文字」的位移里按前后帧速度估一个接上，估计超出可重叠范围才当作滚过了整屏首尾相接（空白长度可能差几像素，不会重复或丢内容）；拼接时逐行去掉右缘浮层滚动条的滑块。
   - `ScrollBidirectionalStitcher.swift`：双向长截图。开始位置往下由正向拼接器接在末尾，往上由反向拼接器（`reversed`，每帧上下翻转后拼）接在开头，两边共用同一套对齐与固定栏处理，结束时在开始那一帧处对接（固定顶栏只留一份）；只在画面靠近开始位置或越过它往上跟丢时才喂给反向拼接器。还负责实时预览：长图按固定宽度渲染、只取当前画面附近的一段，并给出当前画面在长图里的位置（预览里的定位框）。改动拼接逻辑后跑 `ScrollRealWorldTests`（整页按真实滚动轨迹切帧，结果须逐像素一致；含 1x 屏终端输出与先往上再往下的双向轨迹）。
   - `MediaClipEncoder.swift` / `SparseGIF.swift` / `RecordingOverlayCompositor.swift` / `MP4FramePipeline.swift`：LZ4 磁盘流式暂存 GIF 与硬件 H.264 MP4 编码器及点击波纹/按键 HUD 合成；长 GIF 逐帧取色，少色不透明画面优先只写变化矩形；MP4 同尺寸帧只复制一次，直接在编码缓冲上画叠加层。
   - `OCRImagePreprocessor.swift` / `OCRTextFormatter.swift` / `OCRLatexModels.swift`：OCR 图像预处理、排版/表格重组、一键隐码的敏感字段识别（增强图与原图各识字一遍取并集，容忍 @ 被认成 0 等，同一邮箱一处认对处处遮住）与多引擎 OCR/LaTeX 模型配置。
