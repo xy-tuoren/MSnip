@@ -55,7 +55,7 @@ Unzip and drag into Applications. Because the app is not notarized by Apple yet,
 > [!IMPORTANT]
 > The only official sources are GitHub Releases and Homebrew. MSnip is free for personal use; if you paid for it anywhere, ask the seller for a refund.
 
-**Requirements & permissions**: macOS 14 Sonoma or later on Apple silicon or Intel (Apple offline translation requires macOS 15+; on macOS 12–13 use [v0.9.4](https://github.com/xy-tuoren/MSnip/releases/tag/v0.9.4)). **Screen Recording** is required; **Accessibility** is optional (control-level snapping, detecting IDE terminals and taking over conflicting shortcuts). UI supports English and 简体中文.
+**Requirements & permissions**: macOS 14 Sonoma or later on Apple silicon or Intel (Apple offline translation requires macOS 15+; on macOS 12–13 use [v0.9.4](https://github.com/xy-tuoren/MSnip/releases/tag/v0.9.4)). **Screen Recording** is required; **Accessibility** is optional. It enables control-level snapping, auto-scroll in scrolling capture, priority over conflicting shortcuts, and detecting IDE terminals. It also lets `Esc` and other keys work in scrolling capture, delayed capture, recording and the shelf while another app is in front, and closes an open menu after you capture it. Without it, these features are unavailable; capturing, pinning, recording and OCR still work. UI supports English and 简体中文.
 
 <details>
 <summary><b>Build from source (optional)</b></summary>

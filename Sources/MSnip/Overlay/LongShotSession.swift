@@ -38,6 +38,8 @@ final class LongShotSession {
     private var bottomWatchdog: Timer?
     private var lastAppendTimestamp: TimeInterval = 0
     private var autoScrollStartHeightPx: Int = 0
+    private var autoScrollStartPrependPx: Int = 0
+    private var autoScrollDirectionChecked = false
 
     var targetScreen: NSScreen!
     var captureLocalRect: CGRect = .zero
@@ -70,6 +72,8 @@ final class LongShotSession {
             self.controlView?.isAutoScrolling = running
             if running {
                 self.autoScrollStartHeightPx = self.stitcher.totalHeightPx
+                self.autoScrollStartPrependPx = self.stitcher.prependedLengthPx
+                self.autoScrollDirectionChecked = false
                 self.lastAppendTimestamp = ProcessInfo.processInfo.systemUptime
                 self.startBottomWatchdog()
             } else {
@@ -208,6 +212,7 @@ final class LongShotSession {
                 : L("长截图 · 在框内上下滚动 (%@ × %@)", w, h))
         case .appended:
             lastAppendTimestamp = ProcessInfo.processInfo.systemUptime
+            correctAutoScrollDirectionIfNeeded()
             setStatus(.stitching, L("正在拼接 · %@ × %@ px · ⌘Z 撤回 · ⌘↩ 完成", sz.width, sz.height))
         case .mismatchLostOverlap, .lostWhileScrollingBack:
             autoScroller.stop()
@@ -218,6 +223,15 @@ final class LongShotSession {
         case .unchanged, .scrolledBackward:
             break
         }
+    }
+
+    /// 自动滚动只往下滚。开始后第一次拼接若接在开头，说明滚动方向被别的滚轮工具翻转了，立即反向
+    private func correctAutoScrollDirectionIfNeeded() {
+        guard autoScroller.isRunning, !autoScrollDirectionChecked else { return }
+        autoScrollDirectionChecked = true
+        guard stitcher.prependedLengthPx > autoScrollStartPrependPx else { return }
+        autoScroller.reverseDirection()
+        MSnipLog.info(.capture, "Auto-scroll moved up; another scroll tool flips synthetic wheel events, reversed direction")
     }
 
     private func startBottomWatchdog() {

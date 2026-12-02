@@ -73,6 +73,8 @@ public final class BidirectionalScrollStitcher: @unchecked Sendable {
         return main.axis == .horizontal ? (combinedLength, main.widthPx) : (main.widthPx, combinedLength)
     }
     public var canUndoAppend: Bool { lock.lock(); defer { lock.unlock() }; return main.canUndoAppend || head.canUndoAppend }
+    /// 接在开始那一帧上方的长度（往上滚截到的部分）
+    public var prependedLengthPx: Int { lock.lock(); defer { lock.unlock() }; return max(0, head.totalHeightPx - head.frameHeightPx) }
 
     /// 合并后的长度：反向长图比首帧多出的部分接在正向长图前面
     private var combinedLength: Int { max(0, head.totalHeightPx - head.frameHeightPx) + main.totalHeightPx }
