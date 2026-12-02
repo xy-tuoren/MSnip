@@ -198,7 +198,17 @@ final class LightDropdownPill: NSView {
     var onCustomClick: ((NSView) -> Void)?
 
     private var hovered = false { didSet { needsDisplay = true } }
+    private var hoverToolTip: String?
     override var isFlipped: Bool { true }
+
+    override var toolTip: String? {
+        get { hoverToolTip }
+        set {
+            hoverToolTip = newValue
+            super.toolTip = nil
+            if hovered { FloatingTooltipHUD.show(newValue, anchorRectInView: bounds, of: self) }
+        }
+    }
 
     init(symbol: String? = nil, items: [String] = [], selectedIndex: Int = 0) {
         self.symbolName = symbol
@@ -223,10 +233,32 @@ final class LightDropdownPill: NSView {
         ))
     }
 
-    override func mouseEntered(with event: NSEvent) { hovered = true }
-    override func mouseExited(with event: NSEvent) { hovered = false }
+    override func mouseEntered(with event: NSEvent) {
+        hovered = true
+        FloatingTooltipHUD.show(hoverToolTip, anchorRectInView: bounds, of: self)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hovered = false
+        FloatingTooltipHUD.hide(for: self)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            hovered = false
+            FloatingTooltipHUD.hide(for: self)
+        }
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        hovered = false
+        FloatingTooltipHUD.hide(for: self)
+    }
 
     override func mouseDown(with event: NSEvent) {
+        FloatingTooltipHUD.hide(for: self)
         if let custom = onCustomClick {
             custom(self)
             return

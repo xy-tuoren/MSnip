@@ -369,6 +369,16 @@ final class OCRPillButton: NSView {
     var onClick: (() -> Void)?
 
     private var hovered = false
+    private var hoverToolTip: String?
+
+    override var toolTip: String? {
+        get { hoverToolTip }
+        set {
+            hoverToolTip = newValue
+            super.toolTip = nil
+            if hovered { FloatingTooltipHUD.show(newValue, anchorRectInView: bounds, of: self) }
+        }
+    }
 
     override var isFlipped: Bool { true }
 
@@ -408,9 +418,36 @@ final class OCRPillButton: NSView {
         ))
     }
 
-    override func mouseEntered(with event: NSEvent) { hovered = true; needsDisplay = true }
-    override func mouseExited(with event: NSEvent) { hovered = false; needsDisplay = true }
-    override func mouseDown(with event: NSEvent) { onClick?() }
+    override func mouseEntered(with event: NSEvent) {
+        hovered = true
+        needsDisplay = true
+        FloatingTooltipHUD.show(hoverToolTip, anchorRectInView: bounds, of: self)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hovered = false
+        needsDisplay = true
+        FloatingTooltipHUD.hide(for: self)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        FloatingTooltipHUD.hide(for: self)
+        onClick?()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            hovered = false
+            FloatingTooltipHUD.hide(for: self)
+        }
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        hovered = false
+        FloatingTooltipHUD.hide(for: self)
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }

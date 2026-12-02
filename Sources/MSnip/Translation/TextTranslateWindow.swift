@@ -220,6 +220,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
     }
 
     func closeWindow() {
+        FloatingTooltipHUD.hideAll()
         LanguagePickerPopover.shared.closeIfShown()
         window?.close()
     }
@@ -258,6 +259,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
     }
 
     func windowWillClose(_ notification: Notification) {
+        FloatingTooltipHUD.hideAll()
         translationTask?.cancel(); translationTask = nil
         pendingAutoCloseWork?.cancel(); pendingAutoCloseWork = nil
         LanguagePickerPopover.shared.closeIfShown()

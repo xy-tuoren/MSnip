@@ -185,6 +185,7 @@ extension TextTranslateWindowController {
         root.addSubview(pasteBackBtn)
 
         copyBtn = OCRPillButton(title: L("复制 (⌘↩)"), symbol: "doc.on.doc", primary: true, height: 26, fontSize: 11.5)
+        copyBtn.toolTip = L("复制当前译文到剪贴板 (⌘↩)")
         copyBtn.onClick = { [weak self] in self?.copyTranslation(closeAfterIfUnpinned: false) }
         root.addSubview(copyBtn)
     }
