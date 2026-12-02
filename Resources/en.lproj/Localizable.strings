@@ -274,6 +274,21 @@
 /* Translation/SettingsOCRAndLatexTab.swift */
 "文字识别 (OCR)" = "Text Recognition (OCR)";
 "默认展示方式" = "Show results";
+"超过行数打开双栏" = "Open dual pane over lines";
+"超过字数打开双栏" = "Open dual pane over chars";
+"识别出表格时打开双栏" = "Open dual pane for tables";
+"大区域或长截图直接双栏" = "Large or long area opens dual pane";
+"自动模式下，识别出的非空行数超过该值时自动打开双栏对照；选「不限」或留空则不按行数触发" = "In Auto mode, open the dual-pane view when recognized non-empty lines exceed this count. Pick Off or leave empty to disable.";
+"输入 0–200 的整数行数（0 或留空为不限），回车或失焦自动保存" = "Enter 0–200 lines (0 or empty for Off), saved on Return or blur";
+"自定义双栏行数阈值" = "Custom line threshold";
+"自动模式下，识别出的有效字数（不含空白）超过该值时自动打开双栏对照；选「不限」或留空则不按字数触发" = "In Auto mode, open the dual-pane view when recognized non-whitespace characters exceed this count. Pick Off or leave empty to disable.";
+"输入 0–10000 的整数字数（0 或留空为不限），回车或失焦自动保存" = "Enter 0–10000 characters (0 or empty for Off), saved on Return or blur";
+"自定义双栏字数阈值" = "Custom character threshold";
+"自动模式下，离线识字检测到表格结构时自动打开双栏对照（支持一键导出 TSV / Markdown）" = "In Auto mode, open the dual-pane view when offline OCR detects a table (for TSV / Markdown export)";
+"自动模式下，选区高度超过 400 点、面积超过屏幕 1/3 或滚动长截图时，直接打开双栏对照；关闭后先静默识别，再按上方行数/字数规则决定是否打开" = "In Auto mode, open the dual-pane view directly for regions taller than 400 pt, over 1/3 of the screen, or scrolling captures. Turn off to run silently first and follow the line/character thresholds.";
+"不限" = "Off";
+"行" = "lines";
+"字" = "chars";
 "支持 Apple 离线 Vision、视觉大模型、百度/腾讯/有道云 OCR 及自定义 HTTP 通用接口；切换后自动展开对应配置" = "Apple Vision (offline), vision LLMs, Baidu / Tencent / Youdao cloud OCR or a custom HTTP API. Settings for the chosen engine appear below";
 "默认识字引擎" = "OCR engine";
 "AI 视觉接口" = "AI vision service";

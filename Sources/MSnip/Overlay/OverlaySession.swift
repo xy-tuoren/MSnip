@@ -68,6 +68,7 @@ final class OverlaySession {
         canvasKeyMap: [CanvasAction: String] = CanvasAction.defaultMap,
         activePinCombo: KeyCombo? = nil,
         ocrPresentation: OCRDefaultPresentation = .silentCopy,
+        ocrAutoPolicy: OCRAutoOpenPolicy = .defaultPolicy,
         translateAutoOpenDualPane: Bool = false,
         ocrAutoCopy: Bool = true,
         backdropAspectRatio: BackdropAspectRatio = .auto,
@@ -103,6 +104,7 @@ final class OverlaySession {
             view.canvasKeyMap = canvasKeyMap
             view.activePinCombo = activePinCombo
             view.ocrPresentation = ocrPresentation
+            view.ocrAutoPolicy = ocrAutoPolicy
             view.translateAutoOpenDualPane = translateAutoOpenDualPane
             view.ocrAutoCopy = ocrAutoCopy
             view.backdropAspectRatio = backdropAspectRatio

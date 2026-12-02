@@ -316,7 +316,7 @@ extension OverlayView {
     /// 识字统一入口：按「默认展示方式」与选区大小决定静默直拷还是打开双栏，`optionHeld` 换成另一种（见 `OCRDefaultPresentation.decide`）
     func runOCR(optionHeld: Bool) {
         guard let rect = selection ?? hoveredAutoRect else { return }
-        let decision = ocrPresentation.decide(imageSizePt: rect.size, screenSizePt: bounds.size, optionHeld: optionHeld)
+        let decision = ocrPresentation.decide(imageSizePt: rect.size, screenSizePt: bounds.size, optionHeld: optionHeld, policy: ocrAutoPolicy)
         exportAndFinish(mode: decision.opensDualPane ? .extractText : .silentOCR(reviewsLongResult: decision.reviewsLongResult))
     }
 

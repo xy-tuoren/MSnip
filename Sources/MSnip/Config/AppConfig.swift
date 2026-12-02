@@ -24,6 +24,7 @@ struct AppConfig: Codable {
     var defaultTextCapsule: Bool = false
     var ocrAutoOpenDualPane: Bool = false
     var ocrPresentation: OCRDefaultPresentation = .auto
+    var ocrAutoPolicy: OCRAutoOpenPolicy = .defaultPolicy
     var translateAutoOpenDualPane: Bool = false
     var ocrAutoCopy: Bool = true
     var exportImageFormat: CaptureExportFormat = .png
@@ -48,7 +49,7 @@ struct AppConfig: Codable {
         case customCaptureCombo, customPinCombo, customOCRCombo
         case defaultColorIndex, defaultLineWidth, lastSaveDirectory, recentSaveDirectories
         case colorCopyFormat, showShortcutTips, autoSnapEnabled, preferredRecordingFormat, recordInteractionHUD, recordingOptions, defaultTextCapsule
-        case ocrAutoOpenDualPane, ocrPresentation, ocrPresentationRevision, translateAutoOpenDualPane, ocrAutoCopy
+        case ocrAutoOpenDualPane, ocrPresentation, ocrPresentationRevision, ocrAutoPolicy, translateAutoOpenDualPane, ocrAutoCopy
         case exportImageFormat, exportAt1xScale, appearanceMode, terminalPasteAdaptEnabled
         case filenameTemplate, soundFeedbackEnabled, backdropAspectRatio, backdropWatermark
         case delayedCaptureSeconds, fullScreenCaptureAction, pinGlowStrength, topShelfHoverEnabled, topShelfTriggerMode
@@ -95,6 +96,7 @@ struct AppConfig: Codable {
         // 「静默直拷」只在 v1.0.10–v1.0.12 当过默认值，存着它的多半没手动选过：升级到「自动」。选了双栏的保持不变
         if (value(Int.self, .ocrPresentationRevision) ?? 0) < 2, ocrPresentation == .silentCopy { ocrPresentation = .auto }
         ocrAutoOpenDualPane = (ocrPresentation == .dualPane)
+        ocrAutoPolicy = value(OCRAutoOpenPolicy.self, .ocrAutoPolicy) ?? .defaultPolicy
         translateAutoOpenDualPane = value(Bool.self, .translateAutoOpenDualPane) ?? false
         ocrAutoCopy = value(Bool.self, .ocrAutoCopy) ?? true
         exportImageFormat = value(CaptureExportFormat.self, .exportImageFormat) ?? .png
@@ -142,6 +144,7 @@ struct AppConfig: Codable {
         try c.encode(ocrPresentation == .dualPane, forKey: .ocrAutoOpenDualPane)
         try c.encode(ocrPresentation, forKey: .ocrPresentation)
         try c.encode(2, forKey: .ocrPresentationRevision)
+        try c.encode(ocrAutoPolicy, forKey: .ocrAutoPolicy)
         try c.encode(translateAutoOpenDualPane, forKey: .translateAutoOpenDualPane)
         try c.encode(ocrAutoCopy, forKey: .ocrAutoCopy)
         try c.encode(exportImageFormat, forKey: .exportImageFormat)

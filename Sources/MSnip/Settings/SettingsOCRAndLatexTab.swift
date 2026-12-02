@@ -11,7 +11,13 @@ final class OCRLatexSettingsControls {
     // 1) 文字识别 (OCR)
     var ocrHeaderLabel: NSTextField?; var ocrCard: GeekCardView?
     var ocrModeSegment: GeekSegmentControl?
-    var ocrEnginePill: GeekDropdownPill?
+    var ocrAutoLinesRow: GeekFlippedView?; var ocrAutoLinesSeg: GeekSegmentControl?; var ocrAutoLinesField: NSTextField?
+    var ocrAutoCharsRow: GeekFlippedView?; var ocrAutoCharsSeg: GeekSegmentControl?; var ocrAutoCharsField: NSTextField?
+    var ocrAutoTableRow: GeekFlippedView?; var ocrAutoTableSwitch: GeekToggleSwitch?
+    var ocrAutoLargeRegionRow: GeekFlippedView?; var ocrAutoLargeRegionSwitch: GeekToggleSwitch?
+    var ocrEngineRow: GeekFlippedView?; var ocrEnginePill: GeekDropdownPill?
+    var currentPresentation: OCRDefaultPresentation = .auto
+    var inlineFieldDelegates: [InlineGeekFieldDelegate] = []
     var ocrVisionProfileRow: GeekFlippedView?; var ocrVisionProfilePill: GeekDropdownPill?
     var ocrVisionModelRow: GeekFlippedView?; var ocrVisionModelField: NSTextField?
     var baiduKeyRow: GeekFlippedView?; var baiduKeyField: NSTextField?
@@ -86,22 +92,70 @@ extension TranslationSettingsWindow {
         modeSeg.onSelect = { [weak self] idx in
             let all = OCRDefaultPresentation.allCases
             guard all.indices.contains(idx) else { return }
+            self?.ocrLatex.currentPresentation = all[idx]
             self?.onAppConfigMutated? { $0.ocrPresentation = all[idx]; $0.ocrAutoOpenDualPane = (all[idx] == .dualPane) }
+            self?.relayoutOCRLatexCards()
         }
         ocrLatex.ocrModeSegment = modeSeg; ocrCard.addSubview(modeSeg)
 
-        ocrCard.addHairline(atY: rowH)
+        // 仅在「自动」模式展开的四项触发规则（行数阈值、字数阈值、表格、大区域/长图）
+        (ocrLatex.ocrAutoLinesRow, ocrLatex.ocrAutoLinesSeg, ocrLatex.ocrAutoLinesField) = makeAutoThresholdDynRow(
+            L("超过行数打开双栏"),
+            presets: OCRAutoOpenPolicy.lineQuickPresets,
+            unit: L("行"),
+            tip: L("自动模式下，识别出的非空行数超过该值时自动打开双栏对照；选「不限」或留空则不按行数触发"),
+            inputHint: L("输入 0–200 的整数行数（0 或留空为不限），回车或失焦自动保存"),
+            inputA11yLabel: L("自定义双栏行数阈值"),
+            cardW: cardW, ctrlX: ctrlX, ctrlW: ctrlW, in: ocrCard,
+            onPick: { [weak self] val in self?.applyOCRAutoLines(val) },
+            onCommitRaw: { [weak self] raw in
+                let fb = self?.appConfigProvider?().ocrAutoPolicy.maxSilentLines ?? OCRAutoOpenPolicy.defaultMaxSilentLines
+                self?.applyOCRAutoLines(OCRAutoOpenPolicy.parseLimit(raw, range: OCRAutoOpenPolicy.lineLimitRange, fallback: fb))
+            }
+        )
+        (ocrLatex.ocrAutoCharsRow, ocrLatex.ocrAutoCharsSeg, ocrLatex.ocrAutoCharsField) = makeAutoThresholdDynRow(
+            L("超过字数打开双栏"),
+            presets: OCRAutoOpenPolicy.charQuickPresets,
+            unit: L("字"),
+            tip: L("自动模式下，识别出的有效字数（不含空白）超过该值时自动打开双栏对照；选「不限」或留空则不按字数触发"),
+            inputHint: L("输入 0–10000 的整数字数（0 或留空为不限），回车或失焦自动保存"),
+            inputA11yLabel: L("自定义双栏字数阈值"),
+            cardW: cardW, ctrlX: ctrlX, ctrlW: ctrlW, in: ocrCard,
+            onPick: { [weak self] val in self?.applyOCRAutoChars(val) },
+            onCommitRaw: { [weak self] raw in
+                let fb = self?.appConfigProvider?().ocrAutoPolicy.maxSilentChars ?? OCRAutoOpenPolicy.defaultMaxSilentChars
+                self?.applyOCRAutoChars(OCRAutoOpenPolicy.parseLimit(raw, range: OCRAutoOpenPolicy.charLimitRange, fallback: fb))
+            }
+        )
+        let tblRow = makeOCRLatexDynRow(
+            L("识别出表格时打开双栏"), cardW: cardW, in: ocrCard,
+            tip: L("自动模式下，离线识字检测到表格结构时自动打开双栏对照（支持一键导出 TSV / Markdown）")
+        )
+        let tblSw = GeekToggleSwitch(isOn: true)
+        tblSw.frame = NSRect(x: switchX, y: switchY, width: 38, height: switchH)
+        tblSw.onToggle = { [weak self] on in self?.onAppConfigMutated? { $0.ocrAutoPolicy.openOnTable = on } }
+        tblRow.addSubview(tblSw); ocrLatex.ocrAutoTableSwitch = tblSw; ocrLatex.ocrAutoTableRow = tblRow
+
+        let largeRow = makeOCRLatexDynRow(
+            L("大区域或长截图直接双栏"), cardW: cardW, in: ocrCard,
+            tip: L("自动模式下，选区高度超过 400 点、面积超过屏幕 1/3 或滚动长截图时，直接打开双栏对照；关闭后先静默识别，再按上方行数/字数规则决定是否打开")
+        )
+        let largeSw = GeekToggleSwitch(isOn: true)
+        largeSw.frame = NSRect(x: switchX, y: switchY, width: 38, height: switchH)
+        largeSw.onToggle = { [weak self] on in self?.onAppConfigMutated? { $0.ocrAutoPolicy.openOnLargeRegion = on } }
+        largeRow.addSubview(largeSw); ocrLatex.ocrAutoLargeRegionSwitch = largeSw; ocrLatex.ocrAutoLargeRegionRow = largeRow
+
         let engTip = L("支持 Apple 离线 Vision、视觉大模型、百度/腾讯/有道云 OCR 及自定义 HTTP 通用接口；切换后自动展开对应配置")
-        addRowLabel(L("默认识字引擎"), y: rowH, height: rowH, in: ocrCard, toolTip: engTip)
+        let engRow = makeOCRLatexDynRow(L("默认识字引擎"), cardW: cardW, in: ocrCard, tip: engTip)
         let ocrEngPill = GeekDropdownPill(symbol: "text.viewfinder", items: OCREngineKind.allCases.map(\.displayName))
-        ocrEngPill.toolTip = engTip; ocrEngPill.frame = NSRect(x: ctrlX, y: rowH + ctrlY, width: ctrlW, height: ctrlH)
+        ocrEngPill.toolTip = engTip; ocrEngPill.frame = NSRect(x: ctrlX, y: ctrlY, width: ctrlW, height: ctrlH)
         ocrEngPill.onSelect = { [weak self] idx in
             guard let self, OCREngineKind.allCases.indices.contains(idx) else { return }
             self.commitOCRAndLatexEdits()
             self.ocrLatex.ocrConfig.engineKind = OCREngineKind.allCases[idx]
             self.saveOCRAndLatexConfigs(); self.relayoutOCRLatexCards()
         }
-        ocrLatex.ocrEnginePill = ocrEngPill; ocrCard.addSubview(ocrEngPill)
+        engRow.addSubview(ocrEngPill); ocrLatex.ocrEnginePill = ocrEngPill; ocrLatex.ocrEngineRow = engRow
 
         // 视觉大模型行
         let ovRow = makeOCRLatexDynRow(L("AI 视觉接口"), cardW: cardW, in: ocrCard, tip: L("复用「模型与服务」中的 OpenAI / Claude / Gemini 接口进行高精度识字与表格提取"))
@@ -197,6 +251,7 @@ extension TranslationSettingsWindow {
         ) { [weak self] in self?.onTestOCRClicked() }
 
         buildLatexAndTranslateSections(in: content, cardX: cardX, cardW: cardW, headerX: headerX, ctrlX: ctrlX, ctrlW: ctrlW, switchX: switchX)
+        syncOCRAutoPolicyControls(with: .defaultPolicy)
     }
 
     func makeTestDynRow(title: String, cardW: CGFloat, in card: GeekCardView, action: @escaping () -> Void) -> (GeekFlippedView, GeekButton, NSTextField) {
@@ -224,6 +279,73 @@ extension TranslationSettingsWindow {
         GeekTheme.placeCentered(lbl, x: 16, width: lbl.frame.width + 6, centerY: rowH * 0.5)
         row.addSubview(lbl); card.addSubview(row)
         return row
+    }
+
+    private func makeAutoThresholdDynRow(
+        _ label: String,
+        presets: [Int],
+        unit: String,
+        tip: String,
+        inputHint: String,
+        inputA11yLabel: String,
+        cardW: CGFloat,
+        ctrlX: CGFloat,
+        ctrlW: CGFloat,
+        in card: GeekCardView,
+        onPick: @escaping (Int) -> Void,
+        onCommitRaw: @escaping (String) -> Void
+    ) -> (GeekFlippedView, GeekSegmentControl, NSTextField) {
+        let rowH: CGFloat = 44, ctrlH: CGFloat = 28, ctrlY: CGFloat = 8
+        let unitW: CGFloat = MSnipL10n.usesEnglish ? 38 : 20, inputW: CGFloat = 68
+        let presetW = ctrlW - inputW - unitW - 14
+        let row = makeOCRLatexDynRow(label, cardW: cardW, in: card, tip: tip)
+
+        let seg = GeekSegmentControl(items: presets.map { $0 == 0 ? L("不限") : "\($0)" }, selectedIndex: 0, mono: true)
+        seg.toolTip = tip
+        seg.frame = NSRect(x: ctrlX, y: ctrlY, width: presetW, height: ctrlH)
+        seg.onSelect = { idx in guard presets.indices.contains(idx) else { return }; onPick(presets[idx]) }
+        row.addSubview(seg)
+
+        let field = NSTextField()
+        let box = GeekInputBox(frame: NSRect(x: seg.frame.maxX + 8, y: ctrlY, width: inputW, height: ctrlH), field: field, placeholder: L("不限"), mono: true)
+        field.alignment = .center
+        field.setAccessibilityLabel(inputA11yLabel)
+        box.hintToolTip = inputHint
+        let del = InlineGeekFieldDelegate(onCommit: onCommitRaw)
+        field.delegate = del
+        ocrLatex.inlineFieldDelegates.append(del)
+        row.addSubview(box)
+
+        let unitLbl = NSTextField(labelWithString: unit)
+        unitLbl.font = .systemFont(ofSize: 12.5, weight: .regular)
+        unitLbl.textColor = GeekTheme.inkSecondary
+        unitLbl.alignment = .right
+        GeekTheme.placeCentered(unitLbl, x: box.frame.maxX + 4, width: unitW + 2, centerY: rowH * 0.5)
+        row.addSubview(unitLbl)
+        return (row, seg, field)
+    }
+
+    private func applyOCRAutoLines(_ value: Int) {
+        let clamped = OCRAutoOpenPolicy.clampedLines(value)
+        ocrLatex.ocrAutoLinesField?.stringValue = clamped > 0 ? "\(clamped)" : ""
+        ocrLatex.ocrAutoLinesSeg?.selectedIndex = OCRAutoOpenPolicy.lineQuickPresets.firstIndex(of: clamped) ?? -1
+        onAppConfigMutated? { $0.ocrAutoPolicy.maxSilentLines = clamped }
+    }
+
+    private func applyOCRAutoChars(_ value: Int) {
+        let clamped = OCRAutoOpenPolicy.clampedChars(value)
+        ocrLatex.ocrAutoCharsField?.stringValue = clamped > 0 ? "\(clamped)" : ""
+        ocrLatex.ocrAutoCharsSeg?.selectedIndex = OCRAutoOpenPolicy.charQuickPresets.firstIndex(of: clamped) ?? -1
+        onAppConfigMutated? { $0.ocrAutoPolicy.maxSilentChars = clamped }
+    }
+
+    private func syncOCRAutoPolicyControls(with policy: OCRAutoOpenPolicy) {
+        ocrLatex.ocrAutoLinesField?.stringValue = policy.maxSilentLines > 0 ? "\(policy.maxSilentLines)" : ""
+        ocrLatex.ocrAutoLinesSeg?.selectedIndex = OCRAutoOpenPolicy.lineQuickPresets.firstIndex(of: policy.maxSilentLines) ?? -1
+        ocrLatex.ocrAutoCharsField?.stringValue = policy.maxSilentChars > 0 ? "\(policy.maxSilentChars)" : ""
+        ocrLatex.ocrAutoCharsSeg?.selectedIndex = OCRAutoOpenPolicy.charQuickPresets.firstIndex(of: policy.maxSilentChars) ?? -1
+        ocrLatex.ocrAutoTableSwitch?.isOn = policy.openOnTable
+        ocrLatex.ocrAutoLargeRegionSwitch?.isOn = policy.openOnLargeRegion
     }
 
     func makeTextDynRow(
@@ -445,7 +567,9 @@ extension TranslationSettingsWindow {
         reloadRecognitionConfigs()
         ocrLatex.visionProfiles = draft.profiles.filter { $0.isEnabled && $0.kind.isLLMProtocol }
 
+        ocrLatex.currentPresentation = appCfg.ocrPresentation
         if let oIdx = OCRDefaultPresentation.allCases.firstIndex(of: appCfg.ocrPresentation) { ocrLatex.ocrModeSegment?.selectedIndex = oIdx }
+        syncOCRAutoPolicyControls(with: appCfg.ocrAutoPolicy)
         ocrLatex.ocrAutoCopySwitch?.isOn = appCfg.ocrAutoCopy
         ocrLatex.ocrEnginePill?.selectedIndex = OCREngineKind.allCases.firstIndex(of: ocrLatex.ocrConfig.engineKind) ?? 0
 
@@ -492,8 +616,14 @@ extension TranslationSettingsWindow {
         if let hdr = ocrLatex.ocrHeaderLabel { GeekTheme.placeCentered(hdr, x: 44, width: 180, centerY: ocrHeaderY + 8.0) }
         ocrCard.frame.origin.y = ocrHeaderY + 24
 
+        let isAuto = (ocrLatex.currentPresentation == .auto)
         let ok = ocrLatex.ocrConfig.engineKind
         let ocrRows: [(GeekFlippedView?, Bool)] = [
+            (ocrLatex.ocrAutoLinesRow, isAuto),
+            (ocrLatex.ocrAutoCharsRow, isAuto),
+            (ocrLatex.ocrAutoTableRow, isAuto),
+            (ocrLatex.ocrAutoLargeRegionRow, isAuto),
+            (ocrLatex.ocrEngineRow, true),
             (ocrLatex.ocrVisionProfileRow, ok == .visionLLM), (ocrLatex.ocrVisionModelRow, ok == .visionLLM),
             (ocrLatex.baiduKeyRow, ok == .baiduOCR), (ocrLatex.baiduSecretRow, ok == .baiduOCR),
             (ocrLatex.tencentIDRow, ok == .tencentOCR), (ocrLatex.tencentKeyRow, ok == .tencentOCR), (ocrLatex.tencentRegionRow, ok == .tencentOCR),
@@ -502,7 +632,7 @@ extension TranslationSettingsWindow {
             (ocrLatex.customBodyRow, ok == .customHTTP), (ocrLatex.customPathRow, ok == .customHTTP),
             (ocrLatex.ocrAutoCopyRow, true), (ocrLatex.ocrTestRow, ok != .appleVision)
         ]
-        var ocrY: CGFloat = 88
+        var ocrY: CGFloat = 44
         for (row, vis) in ocrRows {
             row?.isHidden = !vis
             if vis, let r = row { r.frame.origin.y = ocrY; ocrY += r.frame.height }

@@ -11,7 +11,8 @@ extension AppController {
         let s = max(1, scale)
         let decision = config.ocrPresentation.decide(
             imageSizePt: CGSize(width: CGFloat(img.width) / s, height: CGFloat(img.height) / s),
-            screenSizePt: screen.frame.size, isLongImage: isLongImage, optionHeld: optionHeld
+            screenSizePt: screen.frame.size, isLongImage: isLongImage, optionHeld: optionHeld,
+            policy: config.ocrAutoPolicy
         )
         if decision.opensDualPane {
             ocrController.present(cgImage: img, scaleFactor: scale, screen: screen, autoTranslate: false)
@@ -56,7 +57,7 @@ extension AppController {
                 job.ticker.invalidate()
                 ClipboardAndSave.copyText(out.text); ClipboardAndSave.playFeedbackSound(enabled: self.config.soundFeedbackEnabled)
                 self.reportSilentOCR(job, message: L("✓ 已用「%@」识别 %@ 字并复制", out.providerName, out.text.count), note: nil,
-                                     needsReview: OCRAutoPresentation.needsReview(text: out.text, hasTable: false),
+                                     needsReview: OCRAutoPresentation.needsReview(text: out.text, hasTable: false, policy: self.config.ocrAutoPolicy),
                                      seed: OCRDualPaneSeed(nonAppleOutcome: out, nonAppleEngine: engine))
             } catch {
                 guard let self, self.silentOCRToken == token else { return }
@@ -82,7 +83,7 @@ extension AppController {
             guard !text.isEmpty else { ToastHUD.show(message: L("选区内未检测到可识别文字或二维码"), subtitle: fallbackNote); return }
             ClipboardAndSave.copyText(text); ClipboardAndSave.playFeedbackSound(enabled: self.config.soundFeedbackEnabled)
             self.reportSilentOCR(job, message: L("✓ 已静默识别 %@ 字并复制", text.count), note: fallbackNote,
-                                 needsReview: OCRAutoPresentation.needsReview(text: output.preservedText, hasTable: output.tableResult != nil),
+                                 needsReview: OCRAutoPresentation.needsReview(text: output.preservedText, hasTable: output.tableResult != nil, policy: self.config.ocrAutoPolicy),
                                  seed: OCRDualPaneSeed(appleOutput: output, fallbackWarning: fallbackNote))
         }
     }

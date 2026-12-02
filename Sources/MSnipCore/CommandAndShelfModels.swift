@@ -20,16 +20,25 @@ public enum OCRDefaultPresentation: String, CaseIterable, Codable, Sendable {
     }
 
     /// 识别前决定怎么呈现。`imageSizePt` 是要识别的图在屏幕上的逻辑尺寸，`screenSizePt` 是所在屏幕的逻辑尺寸
-    public func decide(imageSizePt: CGSize, screenSizePt: CGSize, isLongImage: Bool = false, optionHeld: Bool = false) -> OCRPresentationDecision {
+    public func decide(
+        imageSizePt: CGSize,
+        screenSizePt: CGSize,
+        isLongImage: Bool = false,
+        optionHeld: Bool = false,
+        policy: OCRAutoOpenPolicy = .defaultPolicy
+    ) -> OCRPresentationDecision {
         let dual: Bool
         switch self {
         case .silentCopy: dual = false
         case .dualPane:   dual = true
-        case .auto:       dual = isLongImage || OCRAutoPresentation.isLarge(imageSizePt, screenSizePt: screenSizePt)
+        case .auto:       dual = policy.openOnLargeRegion && (isLongImage || OCRAutoPresentation.isLarge(imageSizePt, screenSizePt: screenSizePt))
         }
         let opensDual = optionHeld ? !dual : dual
-        // 自动选了静默、又不是按 ⌥ 换来的：识别出大段文字时仍打开双栏核对
-        return OCRPresentationDecision(opensDualPane: opensDual, reviewsLongResult: self == .auto && !optionHeld && !opensDual)
+        // 自动选了静默、又不是按 ⌥ 换来的：识别出满足行数/字数/表格条件的内容时仍打开双栏核对
+        return OCRPresentationDecision(
+            opensDualPane: opensDual,
+            reviewsLongResult: self == .auto && !optionHeld && !opensDual && policy.hasPostRecognitionChecks
+        )
     }
 }
 
@@ -46,14 +55,72 @@ public struct OCRPresentationDecision: Equatable, Sendable {
     }
 }
 
-/// 「自动」方式的取舍阈值
+/// 「自动」识字方式的自定义触发阈值（满足任一启用条件时打开双栏对照，其余静默直拷）
+public struct OCRAutoOpenPolicy: Codable, Equatable, Sendable {
+    /// 非空行数超过该值时打开双栏；0 表示不按行数限制
+    public var maxSilentLines: Int
+    /// 有效字符数（不含空白）超过该值时打开双栏；0 表示不按字数限制
+    public var maxSilentChars: Int
+    /// 识别出表格时打开双栏
+    public var openOnTable: Bool
+    /// 选区较大（高度 > 400pt、面积 > 屏幕 1/3）或滚动长截图时直接打开双栏
+    public var openOnLargeRegion: Bool
+
+    public static let defaultMaxSilentLines = 15
+    public static let defaultMaxSilentChars = 300
+    public static let lineLimitRange = 0...200
+    public static let charLimitRange = 0...10_000
+    public static let lineQuickPresets = [0, 5, 10, 15]
+    public static let charQuickPresets = [0, 100, 200, 300]
+    public static let defaultPolicy = OCRAutoOpenPolicy()
+
+    public init(
+        maxSilentLines: Int = defaultMaxSilentLines,
+        maxSilentChars: Int = defaultMaxSilentChars,
+        openOnTable: Bool = true,
+        openOnLargeRegion: Bool = true
+    ) {
+        self.maxSilentLines = Self.clampedLines(maxSilentLines)
+        self.maxSilentChars = Self.clampedChars(maxSilentChars)
+        self.openOnTable = openOnTable
+        self.openOnLargeRegion = openOnLargeRegion
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        maxSilentLines = Self.clampedLines((try? c.decodeIfPresent(Int.self, forKey: .maxSilentLines)) ?? Self.defaultMaxSilentLines)
+        maxSilentChars = Self.clampedChars((try? c.decodeIfPresent(Int.self, forKey: .maxSilentChars)) ?? Self.defaultMaxSilentChars)
+        openOnTable = (try? c.decodeIfPresent(Bool.self, forKey: .openOnTable)) ?? true
+        openOnLargeRegion = (try? c.decodeIfPresent(Bool.self, forKey: .openOnLargeRegion)) ?? true
+    }
+
+    public var hasPostRecognitionChecks: Bool {
+        maxSilentLines > 0 || maxSilentChars > 0 || openOnTable
+    }
+
+    public static func clampedLines(_ v: Int) -> Int { min(lineLimitRange.upperBound, max(lineLimitRange.lowerBound, v)) }
+    public static func clampedChars(_ v: Int) -> Int { min(charLimitRange.upperBound, max(charLimitRange.lowerBound, v)) }
+
+    /// 解析用户输入的阈值文本（空字符串 / 0 / 不限 / off 均视为 0；带单位如 "20行"、"500字" 也能识别）
+    public static func parseLimit(_ raw: String, range: ClosedRange<Int>, fallback: Int) -> Int {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return 0 }
+        let lower = trimmed.lowercased()
+        if lower == "off" || lower == "none" || trimmed == "不限" || trimmed == "无" { return 0 }
+        let digits = trimmed.filter(\.isASCII).filter(\.isNumber)
+        guard !digits.isEmpty, let n = Int(digits) else { return min(range.upperBound, max(range.lowerBound, fallback)) }
+        return min(range.upperBound, max(range.lowerBound, n))
+    }
+}
+
+/// 「自动」方式的取舍阈值与判定函数
 public enum OCRAutoPresentation {
     /// 选区高于这个值（逻辑点）就算大区域
     public static let largeHeightPt: CGFloat = 400
     /// 选区面积超过屏幕的这个比例也算大区域
     public static let largeAreaFraction: CGFloat = 1.0 / 3.0
-    /// 静默识别出超过这么多行，就打开双栏核对
-    public static let reviewLineCount = 15
+    /// 默认静默行数阈值（向后兼容常量）
+    public static let reviewLineCount = OCRAutoOpenPolicy.defaultMaxSilentLines
 
     public static func isLarge(_ size: CGSize, screenSizePt: CGSize) -> Bool {
         if size.height > largeHeightPt { return true }
@@ -61,9 +128,18 @@ public enum OCRAutoPresentation {
         return screenArea > 0 && size.width * size.height > screenArea * largeAreaFraction
     }
 
-    /// 识别结果需要对照原图核对：行数多，或认出了表格
-    public static func needsReview(text: String, hasTable: Bool) -> Bool {
-        hasTable || text.split(whereSeparator: \.isNewline).filter { !$0.allSatisfy(\.isWhitespace) }.count > reviewLineCount
+    /// 识别结果需要对照原图核对：命中表格、行数超限或字数超限（均为 0 时仅看启用项）
+    public static func needsReview(text: String, hasTable: Bool, policy: OCRAutoOpenPolicy = .defaultPolicy) -> Bool {
+        if policy.openOnTable && hasTable { return true }
+        if policy.maxSilentLines > 0 {
+            let nonEmptyLines = text.split(whereSeparator: \.isNewline).filter { !$0.allSatisfy(\.isWhitespace) }.count
+            if nonEmptyLines > policy.maxSilentLines { return true }
+        }
+        if policy.maxSilentChars > 0 {
+            let charCount = text.filter { !$0.isWhitespace }.count
+            if charCount > policy.maxSilentChars { return true }
+        }
+        return false
     }
 }
 

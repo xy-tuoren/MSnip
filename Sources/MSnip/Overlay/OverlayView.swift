@@ -57,6 +57,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     var canvasKeyMap: [CanvasAction: String] = CanvasAction.defaultMap
     var activePinCombo: KeyCombo?
     var ocrPresentation: OCRDefaultPresentation = .silentCopy
+    var ocrAutoPolicy: OCRAutoOpenPolicy = .defaultPolicy
     var translateAutoOpenDualPane: Bool = false; var ocrAutoCopy: Bool = true
     var backdropAspectRatio: BackdropAspectRatio = .auto; var backdropWatermark: String = ""
     var defaultPinGlowStrength: CGFloat = 0.45; var didAdjustGlow: Bool = false

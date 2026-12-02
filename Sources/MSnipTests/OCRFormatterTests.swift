@@ -87,6 +87,32 @@ func testOCRTextFormatterModes() {
     check(OCRAutoPresentation.needsReview(text: fifteen + "\nline 16", hasTable: false), "超过 15 行需要打开双栏核对")
     check(OCRAutoPresentation.needsReview(text: "a\tb", hasTable: true), "认出表格需要打开双栏核对")
 
+    // 4a. 自定义自动策略：自定义行数/字数/表格/大区域开关及解析与持久化
+    let customPolicy = OCRAutoOpenPolicy(maxSilentLines: 5, maxSilentChars: 40, openOnTable: false, openOnLargeRegion: false)
+    check(OCRDefaultPresentation.auto.decide(imageSizePt: tall, screenSizePt: screen, isLongImage: true, policy: customPolicy)
+          == OCRPresentationDecision(opensDualPane: false, reviewsLongResult: true),
+          "关闭「大区域或长截图直接双栏」后，大区域与长图先静默识别再按行数/字数决定")
+    check(!OCRAutoPresentation.needsReview(text: "a\tb", hasTable: true, policy: customPolicy), "关闭「识别出表格时打开双栏」后，短表格不自动弹窗")
+    check(OCRAutoPresentation.needsReview(text: (1...6).map { "L\($0)" }.joined(separator: "\n"), hasTable: false, policy: customPolicy), "超过自定义 5 行阈值应打开双栏")
+    check(OCRAutoPresentation.needsReview(text: String(repeating: "字", count: 41), hasTable: false, policy: customPolicy), "超过自定义 40 字阈值（不含空白）应打开双栏")
+    check(!OCRAutoPresentation.needsReview(text: String(repeating: "字 ", count: 30), hasTable: false, policy: customPolicy), "空白字符不计入字数阈值")
+    let allOff = OCRAutoOpenPolicy(maxSilentLines: 0, maxSilentChars: 0, openOnTable: false, openOnLargeRegion: false)
+    check(!OCRDefaultPresentation.auto.decide(imageSizePt: small, screenSizePt: screen, policy: allOff).reviewsLongResult
+          && !OCRAutoPresentation.needsReview(text: String(repeating: "a\n", count: 50), hasTable: true, policy: allOff),
+          "全部自动条件关闭或设为不限时，不再触发双栏核对")
+    check(OCRAutoOpenPolicy.parseLimit("", range: OCRAutoOpenPolicy.lineLimitRange, fallback: 15) == 0
+          && OCRAutoOpenPolicy.parseLimit("不限", range: OCRAutoOpenPolicy.lineLimitRange, fallback: 15) == 0
+          && OCRAutoOpenPolicy.parseLimit("20行", range: OCRAutoOpenPolicy.lineLimitRange, fallback: 15) == 20
+          && OCRAutoOpenPolicy.parseLimit("999", range: OCRAutoOpenPolicy.lineLimitRange, fallback: 15) == 200
+          && OCRAutoOpenPolicy.parseLimit("abc", range: OCRAutoOpenPolicy.lineLimitRange, fallback: 15) == 15,
+          "自定义阈值解析应支持留空/不限/带单位数字/上限钳位与非法文本回退")
+    if let encoded = try? JSONEncoder().encode(customPolicy),
+       let decoded = try? JSONDecoder().decode(OCRAutoOpenPolicy.self, from: encoded) {
+        check(decoded == customPolicy, "OCRAutoOpenPolicy 应支持完整 Codable 往返")
+    } else {
+        check(false, "OCRAutoOpenPolicy Codable 编解码失败")
+    }
+
     // 4b. 超长图分段：不超过 6 倍不切；超过时每段覆盖全图、相邻重叠，归属区首尾相接，坐标换回整图后每行只保留一次
     check(OCRStripPlanner.strips(longLength: 3600, crossLength: 620).count == 1, "长宽比不超过 6 时整张识别")
     let plan = OCRStripPlanner.strips(longLength: 11468, crossLength: 620)

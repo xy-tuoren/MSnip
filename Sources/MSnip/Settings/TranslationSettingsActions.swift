@@ -485,6 +485,16 @@ extension TranslationSettingsWindow {
         llmPresetPill.frame.size.width = hasLink ? (fullW - 94) : fullW
     }
 
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard !textView.hasMarkedText() else { return false }
+        if commandSelector == #selector(NSResponder.insertNewline(_:))
+            || commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            control.window?.makeFirstResponder(nil)
+            return true
+        }
+        return false
+    }
+
     func controlTextDidEndEditing(_ obj: Notification) {
         if activeTab == .ocrAndLatex {
             commitOCRAndLatexEdits(); saveOCRAndLatexConfigs()

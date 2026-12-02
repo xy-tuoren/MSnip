@@ -457,6 +457,17 @@ final class InlineGeekFieldDelegate: NSObject, NSTextFieldDelegate {
         if let tf = obj.object as? NSTextField { onChange?(tf.stringValue) }
     }
 
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard !textView.hasMarkedText() else { return false }
+        if commandSelector == #selector(NSResponder.insertNewline(_:))
+            || commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            // 先结束编辑释放 field editor（自动触发一次 controlTextDidEndEditing 提交与钳位），避免回车后重新全选文本
+            control.window?.makeFirstResponder(nil)
+            return true
+        }
+        return false
+    }
+
     func controlTextDidEndEditing(_ obj: Notification) {
         if let tf = obj.object as? NSTextField { onCommit(tf.stringValue) }
     }

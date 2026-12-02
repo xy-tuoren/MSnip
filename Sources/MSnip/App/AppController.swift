@@ -305,6 +305,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 canvasKeyMap: self.config.resolvedCanvasKeyMap,
                 activePinCombo: pinCombo,
                 ocrPresentation: self.config.ocrPresentation,
+                ocrAutoPolicy: self.config.ocrAutoPolicy,
                 translateAutoOpenDualPane: self.config.translateAutoOpenDualPane,
                 ocrAutoCopy: self.config.ocrAutoCopy,
                 backdropAspectRatio: self.config.backdropAspectRatio,
