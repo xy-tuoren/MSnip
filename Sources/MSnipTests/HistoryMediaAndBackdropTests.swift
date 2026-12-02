@@ -140,6 +140,7 @@ func testMilestone3To5Features() {
     check(videoTrackSizes == [CGSize(width: 160, height: 120)], "H.264 MP4 视频轨分辨率应精准为 160×120")
 
     testCapturedMP4Overlay(in: clipDir)
+    testMP4BurstPresentationTimes(in: clipDir)
 
     // 4) BackdropBeautifier 一键美观背景衬底（渐变留白 + 圆角 + 悬浮阴影）测试
     check(BackdropStyle.none.next == .oceanAurora && BackdropStyle.noirCarbon.next == .none, "衬底主题循环顺序应闭环")
@@ -463,6 +464,53 @@ private func testCapturedMP4Overlay(in directory: URL) {
                 && hasCyanRing(at: h/4) && !hasCyanRing(at: 3*h/4) && Int(lower[2]) - Int(upper[2]) > 55
         }
         check(correctPixels, "解码后的点击环和背景上下分区应保持位置、颜色与尺寸（输入 \(width)×\(height)）")
+    }
+}
+
+/// 写入时间戳不同但不足 1/600 秒的采集突发。两次读取同一成品，分别核对封装样本和实际显示帧。
+private func testMP4BurstPresentationTimes(in directory: URL) {
+    for fps in [30, 60, 120] {
+        let url = directory.appendingPathComponent("burst-\(fps).mp4")
+        let enc = MediaClipEncoder(format: .mp4, outputURL: url, options: RecordingOptions(mp4Resolution: .native), targetMP4FPS: fps)
+        let times = [0.0, 0.095, 0.09516, 0.09532, 0.09548, 0.09564] + (1...6).map { 0.1 + Double($0) / Double(fps) }
+        for (i, time) in times.enumerated() {
+            var buffer: CVPixelBuffer?
+            guard CVPixelBufferCreate(nil, 160, 96, kCVPixelFormatType_32BGRA, nil, &buffer) == kCVReturnSuccess, let buffer else {
+                check(false, "应能创建录屏时间戳测试帧"); return
+            }
+            CVPixelBufferLockBaseAddress(buffer, [])
+            memset(CVPixelBufferGetBaseAddress(buffer), Int32(10 * i), CVPixelBufferGetDataSize(buffer))
+            CVPixelBufferUnlockBaseAddress(buffer, [])
+            _ = enc.appendPixelBuffer(buffer, at: time)
+            Thread.sleep(forTimeInterval: 0.008) // 输入实时编码器的速度与待测的源时间戳独立
+        }
+        let finished = runAsyncSync { await enc.finish(finalTimestamp: times.last! + 1.0 / Double(fps)) }
+        check(finished == url && enc.capturedFrameCount == times.count, "\(fps)fps 启动突发的每一帧都应提交成功")
+        let correct: Bool = runAsyncSync {
+            let asset = AVURLAsset(url: url)
+            guard let track = try? await asset.loadTracks(withMediaType: .video).first else { return false }
+            let expected = times.map { Int64(($0 * 60_000).rounded()) }
+            for decode in [false, true] {
+                guard let reader = try? AVAssetReader(asset: asset) else { return false }
+                let settings: [String: Any]? = decode ? [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA] : nil
+                let output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
+                reader.add(output)
+                guard reader.startReading() else { return false }
+                var ticks: [Int64] = []
+                while let sample = output.copyNextSampleBuffer() {
+                    // 跳过 edit list 的空标记，按剪辑后时间与已解码画面的起点对齐。
+                    guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
+                    let pts = CMSampleBufferGetOutputPresentationTimeStamp(sample)
+                    guard pts.isNumeric else { return false }
+                    ticks.append(CMTimeConvertScale(pts, timescale: 60_000, method: .roundHalfAwayFromZero).value)
+                }
+                // 压缩样本按解码顺序返回；解码后的画面必须已经按显示顺序排列。
+                if !decode { ticks.sort() }
+                guard reader.status == .completed, ticks == expected else { return false }
+            }
+            return true
+        }
+        check(correct, "\(fps)fps MP4 的封装和系统解码均须逐帧保留原始 PTS")
     }
 }
 

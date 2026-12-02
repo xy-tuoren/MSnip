@@ -242,6 +242,8 @@ public final class MediaClipEncoder: @unchecked Sendable {
             ]
         ]
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        // 否则封装器可能选择 600 时基，把开头连续到达的不同帧舍入到同一个显示时间。
+        input.mediaTimeScale = Self.videoTimescale
         input.expectsMediaDataInRealTime = true
         let pbAttrs: [String: Any] = [
             kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA),
