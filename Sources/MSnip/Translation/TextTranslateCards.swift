@@ -312,6 +312,8 @@ final class TranslationResultCardView: NSView {
     let profileID: UUID?
     var isParallelCard: Bool
     var isSelectedCard: Bool = false { didSet { applyTheme(dark: ResultWindowChrome.prefersDarkAppearance) } }
+    /// 这张卡片显示的是完整译文（不是占位、流式中途或错误信息）；只有这时才能复制或回填
+    var hasFinishedResult = false
 
     var onSelectCard: (() -> Void)?
     var onSpeak: ((String) -> Void)?

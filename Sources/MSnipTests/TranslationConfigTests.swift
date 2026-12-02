@@ -296,15 +296,23 @@ func testTranslationConfigAndModels() {
     // 旧版配置文件不含 sourceLang / autoMergeLineBreaks 时宽松解码不丢配置
     let legacyJSON = Data("{\"targetLang\":\"ja\",\"autoCopyTranslation\":false,\"preferKeychainStorage\":false,\"profiles\":[]}".utf8)
     if let decodedLegacy = try? JSONDecoder().decode(TranslationSettingsConfig.self, from: legacyJSON) {
-        check(decodedLegacy.sourceLang == .auto && !decodedLegacy.autoMergeLineBreaks && decodedLegacy.targetLang == .ja,
+        check(!decodedLegacy.autoMergeLineBreaks && decodedLegacy.targetLang == .ja,
               "旧版翻译配置缺少 sourceLang / autoMergeLineBreaks 字段时应平稳回落默认值")
     } else {
         check(false, "旧版翻译配置 JSON 应可向后兼容解码")
     }
-    let newFieldsCfg = TranslationSettingsConfig(sourceLang: .ja, targetLang: .en, autoMergeLineBreaks: true)
+    // 源语种只在翻译窗口里生效：旧配置里留下的全局 sourceLang 不再读取，也不会写回
+    let pollutedJSON = Data("{\"sourceLang\":\"ja\",\"targetLang\":\"ja\",\"profiles\":[]}".utf8)
+    if let polluted = try? JSONDecoder().decode(TranslationSettingsConfig.self, from: pollutedJSON),
+       let reencoded = try? JSONEncoder().encode(polluted), let text = String(data: reencoded, encoding: .utf8) {
+        check(!text.contains("sourceLang") && polluted.targetLang == .ja, "全局配置不再保存源语种，截图翻译固定自动检测")
+    } else {
+        check(false, "含旧 sourceLang 字段的配置应可解码")
+    }
+    let newFieldsCfg = TranslationSettingsConfig(targetLang: .en, autoMergeLineBreaks: true)
     newFieldsCfg.save(to: tmpURL)
     let reloadedNewFields = TranslationSettingsConfig.load(from: tmpURL)
-    check(reloadedNewFields.sourceLang == .ja && reloadedNewFields.autoMergeLineBreaks, "新增源语种与合并断行配置应完整往返持久化")
+    check(reloadedNewFields.targetLang == .en && reloadedNewFields.autoMergeLineBreaks, "合并断行配置应完整往返持久化")
 
     // 10) 第二期核心单测：任务模式提示词、系统词典查词判定与解析、按内容弹性高度规划、多引擎并行配置持久化
     check(!TranslationTaskMode.translate.requiresLLM && TranslationTaskMode.polish.requiresLLM

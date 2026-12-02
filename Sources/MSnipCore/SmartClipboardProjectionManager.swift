@@ -31,6 +31,8 @@ public final class SmartClipboardProjectionManager {
     private var trackedChangeCount: Int = -1
     private var isInternalReproject = false
     private var transientBorrowDepth = 0
+    /// 借用剪贴板时被暂停的计时器，归还时恢复（撤回终端路径模式、刷新探针）
+    private var resumeAfterBorrow: (revertPID: pid_t?, refreshProbe: Bool)?
     private var lastMode: ClipboardProjectionMode = .imageOnly
     private var isForcedPathMode = false
     private var activeEditorPID: pid_t = 0
@@ -79,15 +81,29 @@ public final class SmartClipboardProjectionManager {
     public func beginTransientPasteboardBorrow() -> Bool {
         let owned = (trackedBacking != nil && trackedFileBox != nil && NSPasteboard.general.changeCount == trackedChangeCount)
         transientBorrowDepth += 1
-        if owned { cancelPendingTasks() }
+        if owned {
+            if resumeAfterBorrow == nil {
+                resumeAfterBorrow = (pendingRevertWork != nil ? activeEditorPID : nil, pendingProbeRefresh != nil)
+            }
+            cancelPendingTasks()
+        }
         return owned
     }
 
     public func endTransientPasteboardBorrow(restoreOwnedProjection: Bool) {
         transientBorrowDepth = max(0, transientBorrowDepth - 1)
-        guard restoreOwnedProjection, transientBorrowDepth == 0, trackedBacking != nil, trackedFileBox != nil else { return }
-        let needsProbe = !isForcedPathMode && activeEditorPID > 0 && lastMode == .imageOnly
-        writeProjection(mode: lastMode, transient: true, attachProbe: needsProbe)
+        guard transientBorrowDepth == 0 else { return }
+        let resume = resumeAfterBorrow
+        resumeAfterBorrow = nil
+        if restoreOwnedProjection, trackedBacking != nil, trackedFileBox != nil {
+            let needsProbe = !isForcedPathMode && activeEditorPID > 0 && lastMode == .imageOnly
+            writeProjection(mode: lastMode, transient: true, attachProbe: needsProbe)
+        }
+        // 借用期间暂停的计时器要接着跑：否则刚在终端粘贴过的截图会一直停在「路径」模式。
+        // ⌘V 后的补粘贴只在几十毫秒内有意义，借用结束时已过期，不再恢复
+        guard let resume, checkOwnershipOrClear() else { return }
+        if let pid = resume.revertPID { scheduleOpaqueEditorRevert(expectedPID: pid) }
+        if resume.refreshProbe { handleImageConsumedInEditor() }
     }
 
     // MARK: - Observers & State Transitions

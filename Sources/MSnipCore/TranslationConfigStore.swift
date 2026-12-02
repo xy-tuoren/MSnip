@@ -169,7 +169,6 @@ public struct TranslationSettingsConfig: Codable, Equatable, Sendable {
     public var activeProfileID: UUID?
     public var fallbackProfileID: UUID?
     public var compareProfileIDs: [UUID]
-    public var sourceLang: TranslationSourceLang
     public var targetLang: TranslationTargetLang
     public var autoCopyTranslation: Bool
     public var autoMergeLineBreaks: Bool
@@ -180,7 +179,6 @@ public struct TranslationSettingsConfig: Codable, Equatable, Sendable {
         activeProfileID: UUID? = nil,
         fallbackProfileID: UUID? = nil,
         compareProfileIDs: [UUID] = [],
-        sourceLang: TranslationSourceLang = .auto,
         targetLang: TranslationTargetLang = .autoZhEn,
         autoCopyTranslation: Bool = true,
         autoMergeLineBreaks: Bool = false,
@@ -191,7 +189,6 @@ public struct TranslationSettingsConfig: Codable, Equatable, Sendable {
         self.activeProfileID = activeProfileID ?? profiles.first?.id
         self.fallbackProfileID = fallbackProfileID ?? profiles.first(where: { $0.kind == .appleNative })?.id
         self.compareProfileIDs = compareProfileIDs
-        self.sourceLang = sourceLang
         self.targetLang = targetLang
         self.autoCopyTranslation = autoCopyTranslation
         self.autoMergeLineBreaks = autoMergeLineBreaks
@@ -208,7 +205,6 @@ public struct TranslationSettingsConfig: Codable, Equatable, Sendable {
         self.fallbackProfileID = (try? c.decodeIfPresent(UUID.self, forKey: .fallbackProfileID))
             ?? list.first(where: { $0.kind == .appleNative })?.id
         self.compareProfileIDs = (try? c.decodeIfPresent([UUID].self, forKey: .compareProfileIDs)) ?? []
-        self.sourceLang = (try? c.decodeIfPresent(TranslationSourceLang.self, forKey: .sourceLang)) ?? .auto
         self.targetLang = (try? c.decodeIfPresent(TranslationTargetLang.self, forKey: .targetLang)) ?? .autoZhEn
         self.autoCopyTranslation = (try? c.decodeIfPresent(Bool.self, forKey: .autoCopyTranslation)) ?? true
         self.autoMergeLineBreaks = (try? c.decodeIfPresent(Bool.self, forKey: .autoMergeLineBreaks)) ?? false

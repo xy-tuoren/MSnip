@@ -203,10 +203,7 @@ extension TextTranslateWindowController {
         selectedTargetLang = swapped.target
         sourceLangPill.customDisplayTitle = swapped.source.shortDisplayName
         targetLangPill.customDisplayTitle = swapped.target.shortDisplayName
-        TranslationService.shared.updateSettings {
-            $0.sourceLang = swapped.source
-            $0.targetLang = swapped.target
-        }
+        // 互换只作用于这个窗口：写进全局会把截图翻译的「自动互译」换成固定方向
         if let activeText = activeResultText(), activeResultSucceeded() {
             rawSourceBeforeMerge = nil
             setSourceTextProgrammatically(activeText)
@@ -280,6 +277,7 @@ extension TextTranslateWindowController {
         card.titleLabel.stringValue = selectedMode.title
         card.textView.string = L("正在翻译…")
         card.badgeLabel.stringValue = L("正在请求翻译…")
+        card.hasFinishedResult = false
         card.badgeLabel.textColor = MSnipUITheme.accent
         card.layoutCard()
         relayoutContent(autoAdjustHeight: true)
@@ -307,6 +305,7 @@ extension TextTranslateWindowController {
                 card.textView.string = res.translatedText
                 let fbNote = res.usedFallback ? L(" (备选)") : ""
                 card.badgeLabel.stringValue = "✓ \(res.providerName)\(fbNote) · \(res.elapsedMs)ms"
+                card.hasFinishedResult = true
                 card.badgeLabel.textColor = MSnipUITheme.success
                 self.relayoutContent(autoAdjustHeight: true)
                 self.onRecordHistory?(TextTranslationHistoryItem(
@@ -317,6 +316,7 @@ extension TextTranslateWindowController {
                 guard !Task.isCancelled, self.translationToken == token else { return }
                 card.textView.string = L("翻译未完成：%@\n\n点击右上角设置图标可切换免费的 macOS 原生离线翻译或检查 API Key。", error.localizedDescription)
                 card.badgeLabel.stringValue = L("翻译未完成")
+                card.hasFinishedResult = false
                 card.badgeLabel.textColor = MSnipUITheme.warning
                 self.relayoutContent(autoAdjustHeight: true)
             }
@@ -328,6 +328,7 @@ extension TextTranslateWindowController {
         for card in resultCards {
             card.textView.string = L("正在翻译…")
             card.badgeLabel.stringValue = L("请求中…")
+            card.hasFinishedResult = false
             card.badgeLabel.textColor = MSnipUITheme.accent
             card.layoutCard()
         }
@@ -358,6 +359,7 @@ extension TextTranslateWindowController {
                             guard !Task.isCancelled, self.translationToken == token else { return nil }
                             card.textView.string = res.translatedText
                             card.badgeLabel.stringValue = "✓ \(res.elapsedMs)ms"
+                            card.hasFinishedResult = true
                             card.badgeLabel.textColor = MSnipUITheme.success
                             self.relayoutContent(autoAdjustHeight: true)
                             return (idx, res.translatedText, res.providerName)
@@ -365,6 +367,7 @@ extension TextTranslateWindowController {
                             guard !Task.isCancelled, self.translationToken == token else { return nil }
                             card.textView.string = error.localizedDescription
                             card.badgeLabel.stringValue = L("翻译未完成")
+                            card.hasFinishedResult = false
                             card.badgeLabel.textColor = MSnipUITheme.warning
                             self.relayoutContent(autoAdjustHeight: true)
                             return nil
@@ -398,6 +401,7 @@ extension TextTranslateWindowController {
         let mode = selectedMode, hostWin = self.window
         card.textView.string = L("正在翻译…")
         card.badgeLabel.stringValue = L("请求中…")
+        card.hasFinishedResult = false
         card.badgeLabel.textColor = MSnipUITheme.accent
         card.layoutCard()
         Task { @MainActor [weak self, weak card] in
@@ -414,12 +418,14 @@ extension TextTranslateWindowController {
                 guard self.translationToken == token else { return }
                 card.textView.string = res.translatedText
                 card.badgeLabel.stringValue = "✓ \(res.elapsedMs)ms"
+                card.hasFinishedResult = true
                 card.badgeLabel.textColor = MSnipUITheme.success
                 self.relayoutContent(autoAdjustHeight: true)
             } catch {
                 guard self.translationToken == token else { return }
                 card.textView.string = error.localizedDescription
                 card.badgeLabel.stringValue = L("翻译未完成")
+                card.hasFinishedResult = false
                 card.badgeLabel.textColor = MSnipUITheme.warning
                 self.relayoutContent(autoAdjustHeight: true)
             }
@@ -499,6 +505,7 @@ extension TextTranslateWindowController {
         if let first = resultCards.first {
             first.textView.string = entry.translatedText
             first.badgeLabel.stringValue = "✓ \(entry.providerName)"
+            first.hasFinishedResult = true
             first.badgeLabel.textColor = MSnipUITheme.success
         }
         updateSourceMetaAndPlaceholder(autoResize: true)
@@ -511,26 +518,25 @@ extension TextTranslateWindowController {
         return resultCards.first
     }
 
+    /// 可复制 / 回填的译文：只取已完成的卡片，失败信息和流式中途的半截文字不能贴进用户的文档
     func activeResultText() -> String? {
-        if let card = activeResultCard() {
+        let candidates = [activeResultCard()].compactMap { $0 } + resultCards
+        for card in candidates where card.hasFinishedResult {
             let s = card.textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !s.isEmpty && s != L("正在翻译…") { return s }
-        }
-        for card in resultCards {
-            let s = card.textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !s.isEmpty && s != L("正在翻译…") { return s }
+            if !s.isEmpty { return s }
         }
         return nil
     }
 
     private func activeResultSucceeded() -> Bool {
-        activeResultCard()?.badgeLabel.stringValue.hasPrefix("✓") == true
+        activeResultCard()?.hasFinishedResult == true
     }
 
     func resetResultCardsText(placeholder: String) {
         for card in resultCards {
             card.textView.string = placeholder
             card.badgeLabel.stringValue = ""
+            card.hasFinishedResult = false
             card.layoutCard()
         }
     }

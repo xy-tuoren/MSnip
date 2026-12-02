@@ -50,7 +50,6 @@ extension TextTranslateWindowController {
                 guard let self else { return }
                 self.selectedSourceLang = picked
                 self.sourceLangPill.customDisplayTitle = picked.shortDisplayName
-                TranslationService.shared.updateSettings { $0.sourceLang = picked }
                 self.triggerTranslationIfNonEmpty()
             }
         }

@@ -168,16 +168,15 @@ extension OCRResultController {
         strip.layer?.borderColor = MSnipUITheme.borderHairline.cgColor
 
         let srcPill = LightDropdownPill()
-        srcPill.customDisplayTitle = TranslationService.shared.settings.sourceLang.shortDisplayName
+        srcPill.customDisplayTitle = (selectedSourceLang ?? .auto).shortDisplayName
         srcPill.toolTip = L("选择源语种（默认自动检测；手动指定可避免短词误判）")
         srcPill.onCustomClick = { [weak self] anchor in
             guard let self else { return }
-            let cur = self.selectedSourceLang ?? TranslationService.shared.settings.sourceLang
+            let cur = self.selectedSourceLang ?? .auto
             LanguagePickerPopover.shared.showSource(anchoredTo: anchor, current: cur, dark: ResultWindowChrome.prefersDarkAppearance) { [weak self] picked in
                 guard let self else { return }
                 self.selectedSourceLang = picked
                 self.sourceLangPill?.customDisplayTitle = picked.shortDisplayName
-                TranslationService.shared.updateSettings { $0.sourceLang = picked }
                 self.triggerStreamingTranslation()
             }
         }
@@ -189,14 +188,13 @@ extension OCRResultController {
         swapBtn.onClick = { [weak self] in
             guard let self else { return }
             let cfg = TranslationService.shared.settings
-            let curSrc = self.selectedSourceLang ?? cfg.sourceLang
+            let curSrc = self.selectedSourceLang ?? .auto
             let curDst = self.selectedTargetLang ?? cfg.targetLang
             guard let swapped = TranslationLanguageSwap.swap(source: curSrc, target: curDst, sampleText: self.textView?.string ?? "") else { return }
             self.selectedSourceLang = swapped.source
             self.selectedTargetLang = swapped.target
             self.sourceLangPill?.customDisplayTitle = swapped.source.shortDisplayName
             self.targetLangPill?.customDisplayTitle = swapped.target.shortDisplayName
-            TranslationService.shared.updateSettings { $0.sourceLang = swapped.source; $0.targetLang = swapped.target }
             self.triggerStreamingTranslation()
         }
         strip.addSubview(swapBtn)
@@ -275,7 +273,7 @@ extension OCRResultController {
             enginePill.selectedIndex = 0
         }
 
-        let source = selectedSourceLang ?? cfg.sourceLang
+        let source = selectedSourceLang ?? .auto
         sourceLangPill?.customDisplayTitle = source.shortDisplayName
 
         let target = selectedTargetLang ?? cfg.targetLang
@@ -286,7 +284,7 @@ extension OCRResultController {
         let source = textView?.string.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let cfg = TranslationService.shared.settings
         let eng = (selectedEngineID ?? cfg.resolvedActiveProfile?.id)?.uuidString ?? "auto"
-        let srcLang = (selectedSourceLang ?? cfg.sourceLang).rawValue
+        let srcLang = (selectedSourceLang ?? .auto).rawValue
         let lang = (selectedTargetLang ?? cfg.targetLang).rawValue
         return "\(eng)|\(srcLang)|\(lang)|\(source)"
     }

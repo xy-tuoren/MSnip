@@ -99,6 +99,12 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
     private var footerRowView: OptionFooterRowView?
 
     private var isClosing = false
+
+    /// 每次弹出加一；关闭回调只清理同一次弹出的状态，不能把紧接着弹出的新菜单清空
+
+    private var presentGeneration = 0
+
+    private var closingGeneration = -1
     private var currentAnchorID: ObjectIdentifier?
     private var lastClosedAnchorID: ObjectIdentifier?
     private var lastClosedUptime: TimeInterval = 0
@@ -194,7 +200,15 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         let aid = ObjectIdentifier(anchor)
         if popover.isShown {
             let same = (currentAnchorID == aid)
-            popover.performClose(nil)
+            if same {
+                popover.performClose(nil)
+            } else {
+                // 换到另一个下拉：立即关闭（不播动画），旧菜单的清理在新内容装上之前完成
+                let animates = popover.animates
+                popover.animates = false
+                popover.close()
+                popover.animates = animates
+            }
             return same
         }
         if lastClosedAnchorID == aid, ProcessInfo.processInfo.systemUptime - lastClosedUptime < 0.18 {
@@ -214,6 +228,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
     }
 
     private func present(anchoredTo anchor: NSView, preferredEdge: NSRectEdge, minWidth: CGFloat?, maxWidth: CGFloat) {
+        presentGeneration &+= 1
         let baseMinW = minWidth ?? max(168, min(anchor.bounds.width, maxWidth))
         popoverWidth = computeIdealWidth(minWidth: baseMinW, maxWidth: maxWidth)
         filteredIndices = Array(allItems.indices)
@@ -563,12 +578,15 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
     // MARK: - NSPopoverDelegate（零驻留清理）
 
     func popoverWillClose(_ notification: Notification) {
+        closingGeneration = presentGeneration
         isClosing = true
         lastClosedAnchorID = currentAnchorID
         lastClosedUptime = ProcessInfo.processInfo.systemUptime
     }
 
     func popoverDidClose(_ notification: Notification) {
+        // 关闭动画结束前已经弹出了新菜单：这是旧菜单的回调，不能清掉新菜单的回调与列表
+        guard closingGeneration == presentGeneration else { return }
         let closedCallback = onDidClose
         popover.contentViewController = nil
         resetState()

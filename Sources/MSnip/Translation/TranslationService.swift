@@ -55,7 +55,8 @@ final class TranslationService {
     }
 
     var firstReadyLLMProfile: TranslationProviderProfile? {
-        if let active = settings.resolvedActiveProfile, active.kind.isLLMProtocol { return active }
+        // 当前服务是大模型但没启用或没填好 Key 时，不能用它，改找下一个配好的大模型
+        if let active = settings.resolvedActiveProfile, active.kind.isLLMProtocol, active.isEnabled, active.isConfiguredReady { return active }
         return settings.profiles.first { $0.isEnabled && $0.isConfiguredReady && $0.kind.isLLMProtocol }
     }
 
@@ -74,7 +75,7 @@ final class TranslationService {
             return RunResult(translatedText: "", providerName: "", usedFallback: false, elapsedMs: 0)
         }
 
-        let source = sourceOverride ?? settings.sourceLang
+        let source = sourceOverride ?? .auto
         let target = targetOverride ?? settings.targetLang
         var primary = resolveProfile(preferredID: profileOverrideID)
         if mode.requiresLLM && !primary.kind.isLLMProtocol {
@@ -147,7 +148,7 @@ final class TranslationService {
         if mode.requiresLLM && !profile.kind.isLLMProtocol {
             throw ServiceError.llmRequiredForMode(mode)
         }
-        let source = sourceOverride ?? settings.sourceLang
+        let source = sourceOverride ?? .auto
         let target = targetOverride ?? settings.targetLang
         let t0 = ProcessInfo.processInfo.systemUptime
         let out = try await runSingleDocument(
@@ -171,7 +172,7 @@ final class TranslationService {
         hostWindow: NSWindow? = nil
     ) async throws -> (lines: [String], providerName: String) {
         guard !lines.isEmpty else { return ([], "") }
-        let source = sourceOverride ?? settings.sourceLang
+        let source = sourceOverride ?? .auto
         let target = targetOverride ?? settings.targetLang
         let primary = resolveProfile(preferredID: nil)
         do {

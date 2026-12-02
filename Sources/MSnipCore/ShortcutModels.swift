@@ -77,6 +77,22 @@ public enum GlobalHotKeyAction: String, CaseIterable, Codable, Sendable {
 public enum HotKeyBindingOverride: Codable, Equatable, Sendable {
     case custom(KeyCombo)
     case disabled
+
+    /// 新版本新增的全局动作：升级时它的预设默认键可能正被用户的自定义快捷键占用（如把 F10 设给了公式识别）。
+    /// 这种情况把新动作设为未绑定，用户原有的快捷键照常可用，新动作可在设置里另配
+    public static func disablingClashingNewDefaults(
+        _ overrides: [String: HotKeyBindingOverride],
+        preset: HotKeyPreset,
+        newActions: [GlobalHotKeyAction]
+    ) -> [String: HotKeyBindingOverride] {
+        var result = overrides
+        let customCombos: [KeyCombo] = overrides.values.compactMap { if case .custom(let c) = $0 { return c }; return nil }
+        for action in newActions where result[action.rawValue] == nil {
+            guard let def = preset.defaultCombo(for: action) else { continue }
+            if customCombos.contains(def) { result[action.rawValue] = .disabled }
+        }
+        return result
+    }
 }
 
 /// 零冲突、左手顺手优先的全局快捷键预设方案（优先双键/单键，不抢占浏览器 ⌘1 与编辑器 ⌘⇧P）

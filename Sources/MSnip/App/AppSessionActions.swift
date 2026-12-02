@@ -339,6 +339,8 @@ extension AppController {
             loaded.closeWindow()
             return
         }
+        // 上一次取词与剪贴板还原还没结束（连按快捷键、按键自动重复）时忽略这次触发
+        guard SelectionTextGrabber.reserve() else { return }
         Task { @MainActor [weak self] in
             let grab = await SelectionTextGrabber.grabSelection(preferredFrontApp: frontApp)
             guard let self, self.activeSession == nil, self.activeLongShot == nil, !self.isCapturing else { return }

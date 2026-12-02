@@ -102,7 +102,8 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
     var selectedMode: TranslationTaskMode = .translate
     var isPinned: Bool = ResultWindowKind.textTranslate.isAlwaysOnTop
     var autoMergeLines: Bool = TranslationService.shared.settings.autoMergeLineBreaks
-    var selectedSourceLang: TranslationSourceLang = TranslationService.shared.settings.sourceLang
+    /// 源语种只在这个窗口里生效，不写进全局设置（截图翻译始终自动检测）
+    var selectedSourceLang: TranslationSourceLang = .auto
     var selectedTargetLang: TranslationTargetLang = TranslationService.shared.settings.targetLang
     var selectedEngineID: UUID? = TranslationService.shared.settings.activeProfileID
     var compareProfileIDs: [UUID] = TranslationService.shared.settings.compareProfileIDs
@@ -169,7 +170,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         translationToken &+= 1
 
         let cfg = TranslationService.shared.settings
-        selectedSourceLang = cfg.sourceLang
+        // 源语种沿用这个窗口上次的选择（新窗口为自动检测），不从全局读取
         selectedTargetLang = cfg.targetLang
         selectedEngineID = cfg.activeProfileID
         compareProfileIDs = cfg.compareProfileIDs
@@ -359,6 +360,12 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
 
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         guard textView === sourceTextView else { return false }
+        // 输入框会把 Esc 当作「补全」自己处理掉，窗口的 cancelOperation 收不到：这里直接关窗（输入法组字中除外）
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) || commandSelector == #selector(NSResponder.complete(_:)) {
+            if textView.hasMarkedText() { return false }
+            closeWindow()
+            return true
+        }
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {
             if textView.hasMarkedText() { return false }
             let mods = NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) ?? []

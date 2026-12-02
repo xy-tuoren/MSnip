@@ -124,6 +124,13 @@ func testShortcutPresetsOverridesAndCanvasSwap() {
         check(Set(bound).count == bound.count, "预设 \(preset.rawValue) 内部默认热键不得重复")
     }
     check(GlobalHotKeyAction.allCases.contains(.delayedCapture) && GlobalHotKeyAction.allCases.contains(.fullScreenCapture) && GlobalHotKeyAction.allCases.contains(.textTranslate), "全局热键列表应包含延时截图、截取当前全屏与文本翻译")
+    // 升级时新增的「文本翻译」默认键若已被用户自定义给别的动作（F10 给公式识别），文本翻译设为未绑定，原快捷键不受影响
+    let f10 = HotKeyPreset.fnKeys.defaultCombo(for: .textTranslate)!
+    let clashed = HotKeyBindingOverride.disablingClashingNewDefaults([GlobalHotKeyAction.latex.rawValue: .custom(f10)], preset: .fnKeys, newActions: [.textTranslate])
+    check(clashed[GlobalHotKeyAction.textTranslate.rawValue] == .disabled && clashed[GlobalHotKeyAction.latex.rawValue] == .custom(f10), "新动作默认键与自定义快捷键冲突时设为未绑定")
+    check(HotKeyBindingOverride.disablingClashingNewDefaults([:], preset: .fnKeys, newActions: [.textTranslate]).isEmpty, "没有冲突时新动作沿用预设默认键")
+    let chosen = HotKeyBindingOverride.disablingClashingNewDefaults([GlobalHotKeyAction.textTranslate.rawValue: .custom(f10), GlobalHotKeyAction.latex.rawValue: .custom(f10)], preset: .fnKeys, newActions: [.textTranslate])
+    check(chosen[GlobalHotKeyAction.textTranslate.rawValue] == .custom(f10), "用户自己为新动作选过的键不被改动")
     check(HotKeyPreset.optASD.defaultCombo(for: .textTranslate)?.displayString == "⌥X"
           && HotKeyPreset.ctrl123.defaultCombo(for: .textTranslate)?.displayString == "⌃0"
           && HotKeyPreset.fnKeys.defaultCombo(for: .textTranslate)?.displayString == "F10"
