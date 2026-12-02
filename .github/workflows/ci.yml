@@ -1,11 +1,25 @@
 name: CI
 
+# 只改 Cask、文档时不跑：发布包在本地构建，Cask 只是重新填 sha256。
+# 打标签不跑：标签指向的提交已经在 main 上跑过。
 on:
   push:
     branches: [main]
-    tags: ['v*']
+    paths-ignore:
+      - 'Casks/**'
+      - 'docs/**'
+      - '**/*.md'
   pull_request:
     branches: [main]
+    paths-ignore:
+      - 'Casks/**'
+      - 'docs/**'
+      - '**/*.md'
+
+# 同一分支或 PR 有新提交时取消还在排队或运行的旧任务，免得几次运行抢 macOS 运行机
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-and-test:
