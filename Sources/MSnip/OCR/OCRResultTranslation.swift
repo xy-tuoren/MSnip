@@ -381,6 +381,8 @@ final class OCRPillButton: NSView {
     }
 
     override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     init(title: String, symbol: String? = nil, primary: Bool = false, height: CGFloat = 28, fontSize: CGFloat = 12) {
         self.title = title
@@ -510,6 +512,8 @@ final class OCRModeSegmentView: NSView {
     var onModeChanged: ((OCRLayoutMode) -> Void)?
 
     override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var intrinsicContentSize: NSSize { NSSize(width: 150, height: 28) }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 

@@ -200,6 +200,8 @@ final class LightDropdownPill: NSView {
     private var hovered = false { didSet { needsDisplay = true } }
     private var hoverToolTip: String?
     override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override var toolTip: String? {
         get { hoverToolTip }

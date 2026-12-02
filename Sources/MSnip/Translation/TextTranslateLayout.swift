@@ -115,8 +115,9 @@ extension TextTranslateWindowController {
         axBanner.addSubview(axGrantBtn)
         root.addSubview(axBanner)
 
-        // 原文卡片（内置 1px 分割线与严格 12pt 左文字基准线）
-        sourceCard = ResultWindowChrome.makeCardContainer(cornerRadius: 9)
+        // 原文卡片（内置 1px 分割线与严格 12pt 左文字基准线，整个正文区点击直达输入框）
+        let srcCard = TextCardView(cornerRadius: 9)
+        sourceCard = srcCard
         sourceDivider = NSView(); sourceDivider.wantsLayer = true
         sourceCard.addSubview(sourceDivider)
         sourceHeaderLabel = ResultWindowChrome.makeLabel(L("原文"), size: 11, weight: .semibold, color: ResultTheme.inkSecondary)
@@ -151,15 +152,19 @@ extension TextTranslateWindowController {
         srcTV.delegate = self
         sourceScrollView = srcScroll
         sourceTextView = srcTV
+        srcCard.targetTextView = srcTV
         sourceCard.addSubview(srcScroll)
 
-        sourcePlaceholderLabel = ResultWindowChrome.makeLabel(L("输入或粘贴文字，按 ↩ 翻译（⇧↩ 换行）"), size: 12.5, weight: .regular, color: ResultTheme.inkMuted)
+        sourcePlaceholderLabel = PassThroughLabel(labelWithString: L("输入或粘贴文字，按 ↩ 翻译（⇧↩ 换行）"))
+        sourcePlaceholderLabel.font = .systemFont(ofSize: 12.5, weight: .regular)
+        sourcePlaceholderLabel.textColor = ResultTheme.inkMuted
         sourcePlaceholderLabel.lineBreakMode = .byTruncatingTail
         sourceCard.addSubview(sourcePlaceholderLabel)
         root.addSubview(sourceCard)
 
         // 译文卡片
-        resultCard = ResultWindowChrome.makeCardContainer(cornerRadius: 9)
+        let resCard = TextCardView(cornerRadius: 9)
+        resultCard = resCard
         resultDivider = NSView(); resultDivider.wantsLayer = true
         resultCard.addSubview(resultDivider)
         resultHeaderLabel = ResultWindowChrome.makeLabel(L("译文"), size: 11, weight: .semibold, color: ResultTheme.accent)
@@ -171,6 +176,7 @@ extension TextTranslateWindowController {
         let (resScroll, resTV) = makeTextEditor(textColor: ResultTheme.inkTrans, editable: true)
         resultScrollView = resScroll
         resultTextView = resTV
+        resCard.targetTextView = resTV
         resultCard.addSubview(resScroll)
         root.addSubview(resultCard)
 
@@ -298,7 +304,8 @@ extension TextTranslateWindowController {
         ResultWindowChrome.placeCenteredNonFlipped(sourceCountLabel, x: cntX, width: max(0, min(sourceCountLabel.frame.width + 2, sRightX - cntX - 4)), centerY: hdrY + cardHeaderH * 0.5)
 
         sourceScrollView.frame = NSRect(x: 4, y: 2, width: contentW - 8, height: max(36, hdrY - 3))
-        sourceTextView.frame.size.width = sourceScrollView.contentSize.width
+        (sourceCard as? TextCardView)?.bodyMaxY = hdrY
+        syncTextViewBounds(sourceTextView, in: sourceScrollView)
         sourcePlaceholderLabel.sizeToFit()
         sourcePlaceholderLabel.frame = NSRect(
             x: 12,
@@ -316,7 +323,8 @@ extension TextTranslateWindowController {
         let rbX = resultHeaderLabel.frame.maxX + 6
         ResultWindowChrome.placeCenteredNonFlipped(resultBadgeLabel, x: rbX, width: max(0, contentW - rbX - 12), centerY: rHdrY + cardHeaderH * 0.5)
         resultScrollView.frame = NSRect(x: 4, y: 2, width: contentW - 8, height: max(36, rHdrY - 3))
-        resultTextView.frame.size.width = resultScrollView.contentSize.width
+        (resultCard as? TextCardView)?.bodyMaxY = rHdrY
+        syncTextViewBounds(resultTextView, in: resultScrollView)
 
         // 5) 紧凑底栏
         let botBtnY = round((botH - 26) * 0.5)
@@ -347,6 +355,15 @@ extension TextTranslateWindowController {
         ResultWindowChrome.invalidateSubtree(root)
     }
 
+    private func syncTextViewBounds(_ tv: NSTextView, in scroll: NSScrollView) {
+        let cs = scroll.contentSize
+        tv.minSize = NSSize(width: 0, height: max(40, cs.height))
+        var frame = tv.frame
+        frame.size.width = cs.width
+        if frame.size.height < cs.height { frame.size.height = cs.height }
+        tv.frame = frame
+    }
+
     #if DEBUG
     func debugPrepareForAudit() {
         ensureWindowCreated()
@@ -359,4 +376,48 @@ extension TextTranslateWindowController {
         relayoutContent()
     }
     #endif
+}
+
+/// 完全穿透鼠标事件的占位文本标签（避免空输入框第一行点击被占位文本拦截为窗口拖动）
+private final class PassThroughLabel: NSTextField {
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// 文本编辑卡片容器：禁止卡片内部误触窗口拖动，点击正文区域任意空白或边距均立即聚焦输入框
+private final class TextCardView: NSView {
+    weak var targetTextView: NSTextView?
+    var bodyMaxY: CGFloat = 0 { didSet { window?.invalidateCursorRects(for: self) } }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    init(cornerRadius: CGFloat) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = cornerRadius
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = 1.0
+    }
+
+    @available(*, unavailable)
+    required convenience init?(coder: NSCoder) { fatalError() }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        guard bodyMaxY > 0 else { return }
+        addCursorRect(NSRect(x: 0, y: 0, width: bounds.width, height: bodyMaxY), cursor: .iBeam)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        if pt.y <= bodyMaxY, let tv = targetTextView {
+            window?.makeFirstResponder(tv)
+            let end = (tv.string as NSString).length
+            tv.setSelectedRange(NSRange(location: end, length: 0))
+            return
+        }
+        super.mouseDown(with: event)
+    }
 }
