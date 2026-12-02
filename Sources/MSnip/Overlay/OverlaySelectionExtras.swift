@@ -139,106 +139,9 @@ final class OverlaySidePillsView: NSView {
     }
 }
 
-/// 覆盖层页内实况文字识别 (`[A]`) 管理扩展：不退出当前截图页即可直接在选区内高亮划词复制
+/// 选区锁定后的静默扫码与对齐底层窗口
 @MainActor
 extension OverlayView {
-    func toggleInPlaceOCR() {
-        if toolbar.inPlaceOCRActive {
-            deactivateInPlaceOCR()
-        } else {
-            activateInPlaceOCR()
-        }
-    }
-
-    func activateInPlaceOCR() {
-        commitTextEditing()
-        deactivateInPlaceTranslate()
-        if selection == nil, let snap = hoveredAutoRect {
-            selection = snap
-        }
-        guard let sel = selection, sel.width >= 8, sel.height >= 8 else {
-            ToastHUD.show(message: L("请先框选需要识别文字的区域"))
-            return
-        }
-        guard let baked = AnnotationRenderer.bakeExportImage(
-            sampler: snapshot.sampler,
-            selection: sel,
-            imageScale: snapshot.scaleFactor,
-            annotations: doc.objects
-        ) else { return }
-
-        activeTool = nil
-        eyedropperActive = false
-        selectedObjectIndex = nil
-        toolbar.inPlaceOCRActive = true
-
-        let liveView = inPlaceOCRView ?? {
-            let v = LiveTextImageView(scaling: .scaleAxesIndependently)
-            v.hidesImageContent = true
-            addSubview(v, positioned: .below, relativeTo: toolbar)
-            inPlaceOCRView = v
-            return v
-        }()
-        liveView.hidesImageContent = true
-        liveView.frame = sel
-        liveView.isHidden = false
-        liveView.setPreviewImageOnly(cgImage: baked, logicalSize: sel.size, highlightBlocks: false)
-
-        inPlaceOCRToken &+= 1
-        cachedInPlaceOCR = nil
-        let ocrTok = inPlaceOCRToken
-        let docCount = doc.objects.count
-        let ocrCfg = OCRRecognitionConfig.load()
-        if ocrCfg.engineKind != .appleVision {
-            let engine = ocrCfg.engineKind
-            let activeID = TranslationService.shared.settings.activeProfileID
-            let profiles = VisionLLMOCRService.availableVisionLLMProfiles()
-            ToastHUD.show(message: L("正在用「%@」识字…", engine.shortName))
-            Task { @MainActor [weak self, weak liveView] in
-                async let liveObj = VisionTextExtractor.analyzeLiveTextOverlay(cgImage: baked)
-                if let live = await liveObj, let self, let liveView, self.inPlaceOCRToken == ocrTok, self.toolbar.inPlaceOCRActive {
-                    liveView.applyPrecomputedAnalysis(live, highlightBlocks: false)
-                }
-            }
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                do {
-                    let out = try await CloudOCRService.recognizeText(image: baked, engine: engine, config: ocrCfg, activeProfileID: activeID, profiles: profiles)
-                    guard self.inPlaceOCRToken == ocrTok, self.toolbar.inPlaceOCRActive else { return }
-                    self.cachedInPlaceOCR = (sel, docCount, OCRDualPaneSeed(nonAppleOutcome: out, nonAppleEngine: engine))
-                    if self.ocrAutoCopy { ClipboardAndSave.copyText(out.text) }
-                    let verb = self.ocrAutoCopy ? L("已用「%@」识别 %@ 字并复制", out.providerName, out.text.count) : L("已用「%@」识别 %@ 字", out.providerName, out.text.count)
-                    ToastHUD.show(message: L("%@ · 框内仍可划词", verb), actionTitle: L("双栏对照窗 ›")) { [weak self] in self?.exportAndFinish(mode: .extractText) }
-                } catch {
-                    guard self.inPlaceOCRToken == ocrTok, self.toolbar.inPlaceOCRActive else { return }
-                    let output = await VisionTextExtractor.recognizeTextOnlyOffMain(cgImage: baked)
-                    guard self.inPlaceOCRToken == ocrTok, self.toolbar.inPlaceOCRActive else { return }
-                    let warn = L("⚠ %@失败，已回退离线：%@", engine.shortName, error.localizedDescription)
-                    self.cachedInPlaceOCR = (sel, docCount, OCRDualPaneSeed(appleOutput: output, fallbackWarning: warn))
-                    self.presentInPlaceOCROutput(output, fallbackNote: warn)
-                }
-            }
-        } else {
-            VisionTextExtractor.recognizeAsync(from: baked) { [weak self, weak liveView] output in
-                guard let self, let liveView, self.inPlaceOCRToken == ocrTok, self.toolbar.inPlaceOCRActive else { return }
-                self.cachedInPlaceOCR = (sel, docCount, OCRDualPaneSeed(appleOutput: output))
-                liveView.applyPrecomputedAnalysis(output.liveAnalysisObject, highlightBlocks: false)
-                self.presentInPlaceOCROutput(output, fallbackNote: nil)
-            }
-        }
-        updateToolbarLayout()
-        needsDisplay = true
-    }
-
-    private func presentInPlaceOCROutput(_ output: OCRRecognitionOutput, fallbackNote: String?) {
-        if let qr = output.qrPayloads.first, output.preservedText.isEmpty { Self.presentBarcodeToast(qr); return }
-        let text = output.initialClipboardText
-        guard !text.isEmpty else { ToastHUD.show(message: L("选区内未检测到可识别文字或二维码"), subtitle: fallbackNote); return }
-        let msg = ocrAutoCopy ? { ClipboardAndSave.copyText(text); return L("已识别 %@ 字并复制 · 可直接在框内划词或点工具继续标注", text.count) }()
-            : L("已识别 %@ 字 · 可直接在框内划词或按 ⌘C 复制", text.count)
-        ToastHUD.show(message: msg, subtitle: fallbackNote, actionTitle: L("双栏对照窗 ›")) { [weak self] in self?.exportAndFinish(mode: .extractText) }
-    }
-
     /// 选区锁定后静默探测二维码/条码，命中即弹出一键打开链接/复制码值提示（未命中零干扰）。
     /// 框整张海报这类大选区时码常在其中，因此仍扫到 1400pt；识字子进程闲置 25 秒后自动退出
     func scheduleSilentBarcodeScan(for rect: CGRect) {
@@ -280,19 +183,7 @@ extension OverlayView {
         }
     }
 
-    func deactivateInPlaceOCR() {
-        inPlaceOCRToken &+= 1
-        cachedInPlaceOCR = nil
-        guard toolbar.inPlaceOCRActive || inPlaceOCRView != nil else { return }
-        toolbar.inPlaceOCRActive = false
-        inPlaceOCRView?.clearSelection()
-        inPlaceOCRView?.removeFromSuperview()
-        inPlaceOCRView = nil
-        updateToolbarLayout()
-        needsDisplay = true
-    }
-
-    /// 将当前选区直接贴合到底层独立窗口边界，停留在截图页继续标注或识字
+    /// 将当前选区直接贴合到底层独立窗口边界，停留在截图页继续标注
     func snapSelectionToUnderlyingWindow() {
         let probe = selection.map { CGPoint(x: $0.midX, y: $0.midY) }
             ?? lastMousePoint
@@ -301,7 +192,6 @@ extension OverlayView {
             ToastHUD.show(message: L("当前位置下方未检测到独立应用窗口"))
             return
         }
-        deactivateInPlaceOCR()
         deactivateInPlaceTranslate()
         selection = hit.localRect
         ToastHUD.show(message: L("已对齐窗口：%@（⌥+点击可直出透明阴影图）", hit.ownerName.isEmpty ? L("当前窗口") : hit.ownerName))

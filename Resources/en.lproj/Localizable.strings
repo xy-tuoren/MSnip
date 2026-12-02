@@ -280,7 +280,6 @@
 
 /* Translation/SettingsOCRAndLatexTab.swift */
 "文字识别 (OCR)" = "Text Recognition (OCR)";
-"静默直拷：不打开双栏，提取完直接关闭截图页并复制；双栏面板：打开双栏对照窗（按住 ⌥ 点击可临时切换）" = "Silent copy: copy the text and close the capture. Side by side: open the comparison window (⌥-click to switch for one capture)";
 "默认展示方式" = "Show results";
 "支持 Apple 离线 Vision、视觉大模型、百度/腾讯/有道云 OCR 及自定义 HTTP 通用接口；切换后自动展开对应配置" = "Apple Vision (offline), vision LLMs, Baidu / Tencent / Youdao cloud OCR or a custom HTTP API. Settings for the chosen engine appear below";
 "默认识字引擎" = "OCR engine";
@@ -331,7 +330,6 @@
 "默认复制格式" = "Copy as";
 "识别完成后自动复制" = "Copy result automatically";
 "测试公式" = "Test Formula";
-"原位译文：在截图选区内直接悬浮替换译文；双栏面板：打开双栏流式翻译对照窗（按住 ⌥ 点击可临时切换）" = "In place: overlay the translation on the selection. Side by side: open the streaming translation window (⌥-click to switch for one capture)";
 "原位译文" = "In Place";
 "双栏面板" = "Side by Side";
 "默认翻译引擎" = "Translation engine";
@@ -702,7 +700,6 @@
 "呼出顶部暂存架" = "Toggle Top Shelf";
 "冻结屏幕框选、圈记标注、取色与独立窗口抓拍" = "Freeze the screen to select, annotate, pick colors or capture a window";
 "将剪贴板图片/色值钉在桌面，或在截图中直接贴出" = "Pin the clipboard image or color to the desktop, or pin the current selection";
-"框选屏幕任意区域后立即识字（支持静默直拷 / 双栏面板）" = "Select an area to extract its text (silent copy or side by side)";
 "框选屏幕任意区域后立即原位替换译文" = "Select an area to translate it in place";
 "框选可滚动区域后直接开始长图自动拼接" = "Select a scrollable area to start a scrolling capture";
 "直接进入 GIF / MP4 选区录屏准备状态" = "Start selecting an area to record as GIF / MP4";
@@ -722,7 +719,6 @@
 "复制截图 / 复制色值" = "Copy screenshot / color";
 "一键快存（配 ⇧ 另存为）" = "Quick Save (⇧ Save As)";
 "贴到桌面" = "Pin to Desktop";
-"原位识字（配 ⇧ 公式 / ⌥ 对照窗）" = "Extract text (⇧ formula / ⌥ side by side)";
 "原位翻译（配 ⌥ 双栏流式窗）" = "Translate in place (⌥ side by side)";
 "切换录屏模式" = "Switch to recording";
 "退出截图（Esc 始终可用）" = "Exit capture (Esc always works)";
@@ -1223,13 +1219,6 @@
 "调节圆角比例（B · 滚轮微调 · ⌥+点击归零）" = "Corner radius (B · scroll to adjust · ⌥-click to reset)";
 "调节发光边强度（G · 滚轮调节 · ⌥+点击关闭）" = "Glow strength (G · scroll to adjust · ⌥-click to turn off)";
 "对齐底层应用窗口（⌥+点击导出独立透明阴影窗口）" = "Snap to the window underneath (⌥-click to export it with a transparent shadow)";
-"请先框选需要识别文字的区域" = "Select the area with text first";
-"已用「%@」识别 %@ 字并复制" = "%@ recognized %@ characters and copied them";
-"已用「%@」识别 %@ 字" = "%@ recognized %@ characters";
-"%@ · 框内仍可划词" = "%@ · You can still select text in the frame";
-"双栏对照窗 ›" = "Side by Side ›";
-"已识别 %@ 字并复制 · 可直接在框内划词或点工具继续标注" = "Recognized %@ characters and copied them · Select text in the frame or keep annotating";
-"已识别 %@ 字 · 可直接在框内划词或按 ⌘C 复制" = "Recognized %@ characters · Select text in the frame or press ⌘C";
 "识别到二维码链接：%@" = "QR code link: %@";
 "识别到二维码/条码：%@" = "QR code / barcode: %@";
 "复制码值 ›" = "Copy Code ›";
@@ -1321,9 +1310,6 @@
 "更新贴图 (↩)" = "Update the pin (↩)";
 "滚动长截图 (%@)" = "Scrolling capture (%@)";
 "选区录制 GIF / MP4 视频 (%@)" = "Record the selection as GIF / MP4 (%@)";
-"正在页内实况识字：可直接划词复制（再次点击返回标注 · ⌥+点击打开双栏面板）" = "Live text is on: select text to copy it (click again to go back to annotating · ⌥-click for side by side)";
-"提取文字：直接打开双栏对照面板 (%@ · ⌥+点击页内划词)" = "Extract text: open side by side (%@ · ⌥-click to select in place)";
-"提取文字：直接关闭截图并静默识别复制 (%@ · ⌥+点击打开双栏面板)" = "Extract text: close the capture and copy the text (%@ · ⌥-click for side by side)";
 "识别 LaTeX 数学公式与实时预览 (⇧%@)" = "Recognize a LaTeX formula with live preview (⇧%@)";
 "正在页内原位翻译：按住画面对比原图，按 ↩ 复制翻译图（再次点击还原 · ⌥+点击打开双栏面板）" = "Translated in place: hold to compare with the original, ↩ copies the translated image (click again to restore · ⌥-click for side by side)";
 "截图翻译：直接打开双栏流式翻译面板 (%@ · ⌥+点击原位译文)" = "Translate: open the side-by-side window (%@ · ⌥-click to translate in place)";
@@ -1578,3 +1564,13 @@
 "有新版本 v%@" = "Version v%@ available";
 "未安装 %@ → %@ 离线语言包（可在系统设置 › 通用 › 语言与地区 › 翻译语言 中下载，或切换大模型/云翻译）" = "Offline language pack (%@ → %@) isn't installed yet. Download it in System Settings › General › Language & Region › Translation Languages, or switch to a cloud/LLM service";
 "关闭设置" = "Close Settings";
+"自动：小块区域直接复制；大区域、长截图或识别出大量文字时打开双栏对照。静默直拷：关闭截图并复制，不打开双栏。双栏面板：总是打开双栏对照窗。截图、长截图、贴图、速览卡与暂存架的识字都按这里执行，按住 ⌥ 点击可换成另一种" = "Auto: copy small areas directly; open side by side for large areas, scrolling captures, or a lot of recognized text. Silent copy: close the capture and copy, without the side-by-side window. Side by side: always open the side-by-side window. OCR from captures, scrolling captures, pins, Quick Access and the Shelf all follow this. Option-click to switch to the other mode";
+"原位译文：在截图选区内直接悬浮替换译文；双栏面板：打开双栏流式翻译对照窗（按住 ⌥ 点击可临时切换）。只对截图时生效，翻译贴图和长截图总是打开双栏面板" = "In place: overlay the translation on the selection. Side by side: open the streaming side-by-side window (Option-click to switch). Applies while capturing only; translating a pin or a scrolling capture always opens side by side";
+"框选屏幕任意区域后立即识字（自动 / 静默直拷 / 双栏面板）" = "Select an area to extract its text (auto, silent copy or side by side)";
+"识字（配 ⇧ 公式 / ⌥ 换另一种方式）" = "Extract text (⇧ formula / ⌥ other mode)";
+"提取文字：小块区域直接复制，大区域打开双栏对照 (%@ · ⌥+点击换另一种)" = "Extract text: copy small areas, open large ones side by side (%@ · Option-click for the other mode)";
+"提取文字：打开双栏对照面板 (%@ · ⌥+点击静默复制)" = "Extract text: open side by side (%@ · Option-click to copy silently)";
+"提取文字：关闭截图并静默识别复制 (%@ · ⌥+点击打开双栏面板)" = "Extract text: close and copy silently (%@ · Option-click for side by side)";
+"改看双栏 ›" = "Side by side ›";
+"%@ 已等待 %@ 秒" = "%@ %@ s";
+"%@ · 内容较多，已打开双栏对照" = "%@ · Lots of text, opened side by side";

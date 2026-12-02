@@ -153,7 +153,7 @@ extension AppController {
             guard let self, let cg = self.historyRing.loadCGImage(for: entry),
                   let scr = MSnipUITheme.activeScreen else { NSSound.beep(); return }
             s.hide()
-            self.ocrController.present(cgImage: cg, scaleFactor: entry.scaleFactor, screen: scr, autoTranslate: false)
+            self.presentOCR(img: cg, scale: entry.scaleFactor, screen: scr, optionHeld: NSEvent.modifierFlags.contains(.option))
         }
         s.onPinImage = { [weak self] cg, scale in
             guard let self, let scr = MSnipUITheme.activeScreen else { return }
@@ -161,7 +161,7 @@ extension AppController {
         }
         s.onOCRImage = { [weak self] cg, scale in
             guard let self, let scr = MSnipUITheme.activeScreen else { return }
-            s.hide(); self.ocrController.present(cgImage: cg, scaleFactor: scale, screen: scr, autoTranslate: false)
+            s.hide(); self.presentOCR(img: cg, scale: scale, screen: scr, optionHeld: NSEvent.modifierFlags.contains(.option))
         }
         s.onPinText = { [weak self] text in
             guard let self, let scr = MSnipUITheme.activeScreen else { return }
@@ -255,58 +255,6 @@ extension AppController {
                   ev.modifierFlags.intersection(.deviceIndependentFlagsMask) == .option else { return ev }
             self.toggleTopShelf()
             return nil
-        }
-    }
-
-    func performSilentOCRCopy(img: CGImage, scale: CGFloat, screen: NSScreen) {
-        let ocrCfg = OCRRecognitionConfig.load()
-        if ocrCfg.engineKind != .appleVision {
-            let engine = ocrCfg.engineKind
-            let activeID = TranslationService.shared.settings.activeProfileID
-            let profiles = VisionLLMOCRService.availableVisionLLMProfiles()
-            ToastHUD.show(message: L("正在用「%@」识字…", engine.shortName))
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                do {
-                    let out = try await CloudOCRService.recognizeText(
-                        image: img, engine: engine, config: ocrCfg, activeProfileID: activeID, profiles: profiles
-                    )
-                    ClipboardAndSave.copyText(out.text); ClipboardAndSave.playFeedbackSound(enabled: self.config.soundFeedbackEnabled)
-                    ToastHUD.show(message: L("✓ 已用「%@」识别 %@ 字并复制", out.providerName, out.text.count), actionTitle: L("双栏查看 ›")) { [weak self] in
-                        self?.ocrController.present(
-                            cgImage: img, scaleFactor: scale, screen: screen, autoTranslate: false,
-                            seed: OCRDualPaneSeed(nonAppleOutcome: out, nonAppleEngine: engine)
-                        )
-                    }
-                } catch {
-                    self.performAppleVisionSilentOCR(img: img, scale: scale, screen: screen, fallbackNote: L("⚠ %@失败，已回退离线：%@", engine.shortName, error.localizedDescription))
-                }
-            }
-            return
-        }
-        performAppleVisionSilentOCR(img: img, scale: scale, screen: screen, fallbackNote: nil)
-    }
-
-    private func performAppleVisionSilentOCR(img: CGImage, scale: CGFloat, screen: NSScreen, fallbackNote: String?) {
-        if fallbackNote == nil { ToastHUD.show(message: L("正在离线识字…")) }
-        Task { @MainActor [weak self] in
-            let output = await VisionTextExtractor.recognizeTextOnlyOffMain(cgImage: img)
-            guard let self else { return }
-            if let qr = output.qrPayloads.first, output.preservedText.isEmpty {
-                ClipboardAndSave.copyText(qr); ClipboardAndSave.playFeedbackSound(enabled: self.config.soundFeedbackEnabled)
-                let lower = qr.lowercased(), isURL = (lower.hasPrefix("http://") || lower.hasPrefix("https://")), parsed = URL(string: qr)
-                ToastHUD.show(message: L("✓ 已静默识别二维码并复制"), subtitle: fallbackNote ?? qr, actionTitle: isURL && parsed != nil ? L("打开链接 ›") : nil, onAction: (isURL && parsed != nil) ? { NSWorkspace.shared.open(parsed!) } : nil)
-                return
-            }
-            let text = output.initialClipboardText
-            guard !text.isEmpty else { ToastHUD.show(message: L("选区内未检测到可识别文字或二维码"), subtitle: fallbackNote); return }
-            ClipboardAndSave.copyText(text); ClipboardAndSave.playFeedbackSound(enabled: self.config.soundFeedbackEnabled)
-            ToastHUD.show(message: L("✓ 已静默识别 %@ 字并复制", text.count), subtitle: fallbackNote, actionTitle: L("双栏查看 ›")) { [weak self] in
-                self?.ocrController.present(
-                    cgImage: img, scaleFactor: scale, screen: screen, autoTranslate: false,
-                    seed: OCRDualPaneSeed(appleOutput: output, fallbackWarning: fallbackNote)
-                )
-            }
         }
     }
 }
@@ -576,11 +524,7 @@ extension AppController {
                 pinWin.beginAnnotationEditing()
             case .extractText(let img, let scale, let targetScreen):
                 self.recordHistoryAndRefresh(img: img, scale: scale)
-                if self.config.ocrPresentation == .silentCopy {
-                    self.performSilentOCRCopy(img: img, scale: scale, screen: targetScreen)
-                } else {
-                    self.ocrController.present(cgImage: img, scaleFactor: scale, screen: targetScreen, autoTranslate: false)
-                }
+                self.presentOCR(img: img, scale: scale, screen: targetScreen, isLongImage: true)
             case .translateText(let img, let scale, let targetScreen):
                 self.recordHistoryAndRefresh(img: img, scale: scale)
                 self.ocrController.present(cgImage: img, scaleFactor: scale, screen: targetScreen, autoTranslate: true)

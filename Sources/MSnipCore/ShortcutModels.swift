@@ -38,7 +38,7 @@ public enum GlobalHotKeyAction: String, CaseIterable, Codable, Sendable {
         switch self {
         case .capture:           return L("冻结屏幕框选、圈记标注、取色与独立窗口抓拍")
         case .pin:               return L("将剪贴板图片/色值钉在桌面，或在截图中直接贴出")
-        case .ocr:               return L("框选屏幕任意区域后立即识字（支持静默直拷 / 双栏面板）")
+        case .ocr:               return L("框选屏幕任意区域后立即识字（自动 / 静默直拷 / 双栏面板）")
         case .translate:         return L("框选屏幕任意区域后立即原位替换译文")
         case .longShot:          return L("框选可滚动区域后直接开始长图自动拼接")
         case .record:            return L("直接进入 GIF / MP4 选区录屏准备状态")
@@ -201,7 +201,7 @@ public enum CanvasAction: String, CaseIterable, Codable, Sendable {
         case .copy: return L("复制截图 / 复制色值")
         case .quickSave: return L("一键快存（配 ⇧ 另存为）")
         case .pin: return L("贴到桌面")
-        case .ocr: return L("原位识字（配 ⇧ 公式 / ⌥ 对照窗）")
+        case .ocr: return L("识字（配 ⇧ 公式 / ⌥ 换另一种方式）")
         case .translate: return L("原位翻译（配 ⌥ 双栏流式窗）")
         case .longShot: return L("滚动长截图")
         case .record: return L("切换录屏模式")

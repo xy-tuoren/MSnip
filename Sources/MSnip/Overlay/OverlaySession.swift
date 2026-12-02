@@ -19,7 +19,7 @@ final class OverlaySession {
         case copiedColor(String, RGBAColor, NSPoint)
         case copiedCoordinate(String, NSPoint)
         case extractText(CGImage, CGFloat, NSScreen, OCRDualPaneSeed?)
-        case silentExtractText(CGImage, CGFloat, NSScreen)
+        case silentExtractText(CGImage, CGFloat, NSScreen, Bool)
         case recognizeLatex(CGImage, CGFloat, NSScreen)
         case translateText(CGImage, CGFloat, NSScreen, OCRDualPaneSeed?)
         case openTranslationSettings
@@ -182,9 +182,9 @@ final class OverlaySession {
                 Self.lastSelectionByDisplay[snap.displayID] = rect
                 self?.finish(.extractText(img, scale, scr, seed))
             }
-            view.onFinishSilentOCR = { [weak self] img, scale, scr, rect in
+            view.onFinishSilentOCR = { [weak self] img, scale, scr, rect, reviewsLongResult in
                 Self.lastSelectionByDisplay[snap.displayID] = rect
-                self?.finish(.silentExtractText(img, scale, scr))
+                self?.finish(.silentExtractText(img, scale, scr, reviewsLongResult))
             }
             view.onFinishRecognizeLatex = { [weak self] img, scale, scr, rect in
                 Self.lastSelectionByDisplay[snap.displayID] = rect
@@ -289,7 +289,7 @@ final class OverlaySession {
         for v in views {
             v.stopOverlayVSync()
             v.barcodeScanTask?.cancel(); v.barcodeScanTask = nil
-            v.deactivateInPlaceOCR(); v.deactivateInPlaceTranslate()
+            v.deactivateInPlaceTranslate()
             v.magnifierLegendCache = nil; v.clearSessionCallbacks()
         }
         for win in windows {

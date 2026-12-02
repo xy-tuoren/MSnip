@@ -23,7 +23,7 @@ struct AppConfig: Codable {
     var recordingOptions: RecordingOptions = RecordingOptions()
     var defaultTextCapsule: Bool = false
     var ocrAutoOpenDualPane: Bool = false
-    var ocrPresentation: OCRDefaultPresentation = .silentCopy
+    var ocrPresentation: OCRDefaultPresentation = .auto
     var translateAutoOpenDualPane: Bool = false
     var ocrAutoCopy: Bool = true
     var exportImageFormat: CaptureExportFormat = .png
@@ -48,7 +48,7 @@ struct AppConfig: Codable {
         case customCaptureCombo, customPinCombo, customOCRCombo
         case defaultColorIndex, defaultLineWidth, lastSaveDirectory, recentSaveDirectories
         case colorCopyFormat, showShortcutTips, autoSnapEnabled, preferredRecordingFormat, recordInteractionHUD, recordingOptions, defaultTextCapsule
-        case ocrAutoOpenDualPane, ocrPresentation, translateAutoOpenDualPane, ocrAutoCopy
+        case ocrAutoOpenDualPane, ocrPresentation, ocrPresentationRevision, translateAutoOpenDualPane, ocrAutoCopy
         case exportImageFormat, exportAt1xScale, appearanceMode, terminalPasteAdaptEnabled
         case filenameTemplate, soundFeedbackEnabled, backdropAspectRatio, backdropWatermark
         case delayedCaptureSeconds, fullScreenCaptureAction, pinGlowStrength, topShelfHoverEnabled, topShelfTriggerMode
@@ -91,7 +91,9 @@ struct AppConfig: Codable {
         defaultTextCapsule = value(Bool.self, .defaultTextCapsule) ?? false
         let legacyDualOCR = value(Bool.self, .ocrAutoOpenDualPane) ?? false
         // 已移除的「原位划词」(inPlace) 解码失败，与缺省一样回落到默认的静默直拷
-        ocrPresentation = value(OCRDefaultPresentation.self, .ocrPresentation) ?? (legacyDualOCR ? .dualPane : .silentCopy)
+        ocrPresentation = value(OCRDefaultPresentation.self, .ocrPresentation) ?? (legacyDualOCR ? .dualPane : .auto)
+        // 「静默直拷」只在 v1.0.10–v1.0.12 当过默认值，存着它的多半没手动选过：升级到「自动」。选了双栏的保持不变
+        if (value(Int.self, .ocrPresentationRevision) ?? 0) < 2, ocrPresentation == .silentCopy { ocrPresentation = .auto }
         ocrAutoOpenDualPane = (ocrPresentation == .dualPane)
         translateAutoOpenDualPane = value(Bool.self, .translateAutoOpenDualPane) ?? false
         ocrAutoCopy = value(Bool.self, .ocrAutoCopy) ?? true
@@ -139,6 +141,7 @@ struct AppConfig: Codable {
         try c.encode(defaultTextCapsule, forKey: .defaultTextCapsule)
         try c.encode(ocrPresentation == .dualPane, forKey: .ocrAutoOpenDualPane)
         try c.encode(ocrPresentation, forKey: .ocrPresentation)
+        try c.encode(2, forKey: .ocrPresentationRevision)
         try c.encode(translateAutoOpenDualPane, forKey: .translateAutoOpenDualPane)
         try c.encode(ocrAutoCopy, forKey: .ocrAutoCopy)
         try c.encode(exportImageFormat, forKey: .exportImageFormat)

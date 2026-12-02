@@ -14,11 +14,11 @@
   - `ScrollFrameDigest.swift` / `ScrollStitcher.swift` / `ScrollOverlapVerifier.swift` / `ScrollRevisitIndex.swift`：抗侧边栏/Sticky 栏的滚动长图拼接与失步自愈状态机；回看已截内容时按逐行特征认出位置，不重复拼接（只在按上一帧位置预测的落点附近找，重复的列表和表格不会被误认成回看而停止拼接）；跟丢后按相邻帧位移推算位置、记下跟丢前的方向，往上滚过开始截图的位置时不会把那里的内容接到末尾；跟丢的那一帧与最新帧之间只隔着一片空白时（留白多的页面快滚），只在「重叠部分两边都没有文字」的位移里按前后帧速度估一个接上，估计超出可重叠范围才当作滚过了整屏首尾相接（空白长度可能差几像素，不会重复或丢内容）；拼接时逐行去掉右缘浮层滚动条的滑块。
   - `ScrollBidirectionalStitcher.swift`：双向长截图。开始位置往下由正向拼接器接在末尾，往上由反向拼接器（`reversed`，每帧上下翻转后拼）接在开头，两边共用同一套对齐与固定栏处理，结束时在开始那一帧处对接（固定顶栏只留一份）；只在画面靠近开始位置或越过它往上跟丢时才喂给反向拼接器。还负责实时预览：长图按固定宽度渲染、只取当前画面附近的一段，并给出当前画面在长图里的位置（预览里的定位框）。改动拼接逻辑后跑 `ScrollRealWorldTests`（整页按真实滚动轨迹切帧，结果须逐像素一致；含 1x 屏终端输出与先往上再往下的双向轨迹）。
   - `MediaClipEncoder.swift` / `SparseGIF.swift` / `RecordingOverlayCompositor.swift` / `MP4FramePipeline.swift`：LZ4 磁盘流式暂存 GIF 与硬件 H.264 MP4 编码器及点击波纹/按键 HUD 合成；长 GIF 逐帧取色，少色不透明画面优先只写变化矩形；MP4 同尺寸帧只复制一次，直接在编码缓冲上画叠加层。
-  - `OCRImagePreprocessor.swift` / `OCRTextFormatter.swift` / `OCRLatexModels.swift`：OCR 图像预处理、排版/表格重组、一键隐码的敏感字段识别（增强图与原图各识字一遍取并集，容忍 @ 被认成 0 等，同一邮箱一处认对处处遮住）与多引擎 OCR/LaTeX 模型配置。
+  - `OCRImagePreprocessor.swift` / `OCRTextFormatter.swift` / `OCRLatexModels.swift`：OCR 图像预处理（小图放大、补同色留白；不放大的竖长图只补上下，左右留白会让 Vision 漏掉一半以上的行；长宽比超过 6 的长图由 `OCRStripPlanner` 切成重叠的段分别识别，整张交给 Vision 超过约 8 倍会一个字都认不出）、排版/表格重组、一键隐码的敏感字段识别（增强图与原图各识字一遍取并集，容忍 @ 被认成 0 等，同一邮箱一处认对处处遮住）与多引擎 OCR/LaTeX 模型配置。
   - `TranslationModels.swift` / `TranslationConfigStore.swift` / `LLMProtocolHelpers.swift`：多协议翻译配置、`0600` 本地隔离与可选系统钥匙串（`Security`）加密凭据仓。
   - `ClipboardImagePromise.swift` / `CaptureHistoryRing.swift` / `ColorSampling.swift` / `ShortcutModels.swift`：延迟剪贴板提供器、异步微缩略图环形历史与取色/快捷键模型。
   - `SmartClipboardProjectionManager.swift` / `EditorPasteMonitor.swift`：终端、编辑器与访达粘贴适配（终端里贴出临时 PNG 路径、访达里贴文件、普通应用贴图片；编辑器里只在必要时短暂监听内置终端焦点）。
-  - `CommandAndShelfModels.swift` / `HotKeyConflictModels.swift` / `ImageExportOptions.swift` / `TextPinCardRenderer.swift`：识字呈现方式与暂存架模型、热键冲突模型、外观与导出选项、剪贴板文字转便签贴图。
+  - `CommandAndShelfModels.swift` / `HotKeyConflictModels.swift` / `ImageExportOptions.swift` / `TextPinCardRenderer.swift`：识字呈现方式（自动 / 静默直拷 / 双栏面板；`OCRDefaultPresentation.decide` 按图的大小决定，所有识字入口经 `AppController.presentOCR` 统一执行，⌥ 换成另一种；自动选了静默时识别出超过 15 行或表格仍打开双栏核对）与暂存架模型、热键冲突模型、外观与导出选项、剪贴板文字转便签贴图。
   - `VisionWorkerProtocol.swift`：识字子进程的管道协议（请求头、原始 RGBA 像素与识别结果的二进制编解码，不落临时文件）。
   - `DiagnosticLog.swift`：`MSnipLog` 本地诊断日志（系统统一日志 + `~/Library/Logs/MSnip` 双文件滚动、写盘前统一脱敏）。
   - `AutoSnapPolicy.swift`：截图自动吸附的取舍规则（同窗移动时快表只预热候选，精查确认后直接换框，经过控件缝隙时短暂保留原框，单击按落点独立确认，已校验缓存按探测点纠错并淘汰最早的），保证高亮框不会「变了又跳回」。`AutoSnapStickyTrail` 记住同一窗口里显示过、仍包含光标的框：探测结果随探测点变化（同一分组里挪几点，可能这次认出分组、下次只认出整个窗口），所以光标还在当前框里时只接受更小的子框，离开后退回仍包含光标的上一层；跨窗口或手动切层时重置，单击选中也走同一规则。
@@ -27,7 +27,7 @@
   - `UpdateCheck.swift`：检查更新的版本号比较、GitHub `releases/latest` 解析（只认本仓库发布页链接，过滤草稿与预发布）与每天一次的检查间隔。
   - `Localization.swift`：`L()` 界面文案本地化（中文原文作键、只认 `%@` 占位符的防崩溃格式化）与界面语言偏好 `MSnipInterfaceLanguage`。
 - `Sources/MSnip/`：macOS AppKit 平台接入层：
-  - `App/`：菜单栏 `NSStatusItem`、应用主控制器生命周期、快存与各子会话路由。
+  - `App/`：菜单栏 `NSStatusItem`、应用主控制器生命周期、快存与各子会话路由；`AppOCRRouting.swift` 是识字的统一出口（静默识字时提示一直显示到出结果，两秒后带上已等待秒数，可点「改看双栏」放弃静默改开双栏）。
   - `Config/`：本地 JSON 偏好配置、导出导入/诊断报告与开机自启封装（`SMAppService` / `LaunchAgents`）。
   - `Capture/`：`ScreenCaptureKit` 缓存过滤器抓屏、独立窗口透明阴影截图、`SCStream` 局部流采样与三层区域探测器。还没有录屏授权记录时不调用 ScreenCaptureKit（`ScreenCapturer.hasTCCRecord`，按代码签名 CDHash 记录）：第一次调用会立刻弹出系统授权框，和自己的提示、拖动引导同时出现；授权只走权限引导，用户从引导卡片拖入列表后才用它实时确认是否生效。
   - `Overlay/`：全屏冻结覆盖层窗口、自动吸附平滑过渡（设置里可关闭，`autoSnapEnabled`；截图中按「开 / 关自动识别」单键临时切换、只对本次截图生效，关闭后单击不选中、只能拖拽框选）、局部脏矩形重绘、双层悬浮工具栏、长截图会话与自动滚动（预览面板纵向放在选区两侧、横向放在上下，定位框与取景框同色；自动滚动的合成滚轮事件带 `scrollCount`，否则开了「反转方向」的 Mos 会把它翻成向上并放大；仍被其他工具翻转时，会话发现内容接到开头就反向，并记住方向直到退出；自发事件带标记，不会被「用户往上拨就停止」的监听误停）、原位识字与原位翻译。
@@ -35,7 +35,7 @@
   - `Recording/`：镂空穿透选区录屏会话、倒计时圆环、录制控制栏与裁剪器。
   - `Collage/`：多图拼接与合并 PDF 工作室（侧栏分为布局 / 样式 / 角标与水印 / 导出，间距在宽松与紧凑之间按需取值，放不下才滚动；底色用快捷色板与「更多颜色」取色弹窗；导出按 0.25–2× 等比缩放；PDF 可选原图大小 / A4 / Letter 与方向）、内嵌二次标注；看大图交给系统快速查看（`CollageQuickLook` 先写临时 PNG，面板或窗口关闭即删）。
   - `Shelf/`：顶部高密度暂存架（最近截图、录屏、拖拽文件与文本便签）。
-  - `OCR/`：Vision 离线识字提取器（`VisionTextExtractor`：文字、二维码 / 条码与表格结构；识字、扫码与一键隐码由 `VisionWorkerHost` 按需拉起的 `--vision-worker` 子进程执行，闲置 25 秒退出以归还模型内存，子进程不可用时回退到主进程）、双栏 OCR 识字对照窗（左栏原图按比例缩放留白，`LiveTextImageView` 通过 `contentsRect(for:)` 把原图实际区域告诉系统实况文本图层，否则高亮字块与拖选会偏进留白）、多引擎云 OCR 与 LaTeX 公式识别服务及 `WKWebView` KaTeX 预览（先显示离线 MathML；KaTeX 样式表、脚本与这条公式用到的字体都就绪后才替换，否则字体下载期间公式会整块隐形）。
+  - `OCR/`：Vision 离线识字提取器（`VisionTextExtractor`：文字、二维码 / 条码与表格结构，超长图分段识别后按归属区合并；识字、扫码与一键隐码由 `VisionWorkerHost` 按需拉起的 `--vision-worker` 子进程执行，闲置 25 秒退出以归还模型内存，子进程不可用时回退到主进程）、双栏 OCR 识字对照窗（左栏原图按比例缩放留白，`LiveTextImageView` 通过 `contentsRect(for:)` 把原图实际区域告诉系统实况文本图层，否则高亮字块与拖选会偏进留白）、多引擎云 OCR 与 LaTeX 公式识别服务及 `WKWebView` KaTeX 预览（先显示离线 MathML；KaTeX 样式表、脚本与这条公式用到的字体都就绪后才替换，否则字体下载期间公式会整块隐形）。
   - `Translation/`：Apple 原生离线翻译桥接、LLM SSE 流式与主流云翻译客户端、翻译调度与目标语言选择器。
   - `Settings/`：4 标签设置窗口（通用 / 快捷键 / 识字与翻译 / 模型与服务；主控制器沿用旧名 `TranslationSettingsWindow`）、设置读写边界 `SettingsPersistence`、热键冲突体检与添加服务弹窗，以及设置、拼图、权限引导共用的 Geek 自绘控件和它们的旁白 / 键盘支持（`GeekControlAccessibility`）。
   - `Debug/`：仅 Debug 构建的离屏检查：`--debug-render-settings` 的窗口渲染与截断审计、实况文本对位、设置保存次数审计。

@@ -27,7 +27,7 @@ public struct OCRPreprocessedImage: @unchecked Sendable {
 
 /// 纯原生零依赖 OCR 图像增强管线：
 /// 1. 对 @1x 低分屏与小选区执行自适应 1.5×~2.5× 高质量双三次超分放大（上限 2400px 兼顾速度与内存）；
-/// 2. 采样四边主底色并向外补足 20~28px 同色安全留白，彻底消除贴边字符漏识与首尾截断；
+/// 2. 采样四边主底色并向外补足 16~32px 同色安全留白，消除贴边字符漏识与首尾截断（不放大的竖长图只补上下）；
 /// 3. 放大后执行硬件 SIMD (`vImageConvolve_ARGB8888`) 轻微边缘锐化，显著改善 `1/l/I`、`0/O` 与密集小号汉字识别率。
 public enum OCRImagePreprocessor {
     private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
@@ -56,9 +56,13 @@ public enum OCRImagePreprocessor {
         let scaledW = max(srcW, Int((CGFloat(srcW) * cappedScale).rounded()))
         let scaledH = max(srcH, Int((CGFloat(srcH) * cappedScale).rounded()))
         let pad = min(32, max(16, Int((CGFloat(min(scaledW, scaledH)) * 0.08).rounded())))
+        // 不放大的竖长图左右不留白：实测 620×1860 起左右各补 16–32px 会让 Vision 漏掉一半以上的行
+        // （249 行降到 118 行），只补上下则不受影响；放大过的图和横图补四边没有这个问题
+        let padX = (cappedScale <= 1.05 && srcH >= srcW * 2) ? 0 : pad
+        let padY = pad
 
-        let outW = scaledW + pad * 2
-        let outH = scaledH + pad * 2
+        let outW = scaledW + padX * 2
+        let outH = scaledH + padY * 2
         let bg = sampleBorderBackground(source)
 
         guard let ctx = CGContext(
@@ -76,11 +80,11 @@ public enum OCRImagePreprocessor {
         ctx.setFillColor(CGColor(srgbRed: bg.r, green: bg.g, blue: bg.b, alpha: 1.0))
         ctx.fill(CGRect(x: 0, y: 0, width: outW, height: outH))
         ctx.interpolationQuality = .high
-        ctx.draw(source, in: CGRect(x: pad, y: pad, width: scaledW, height: scaledH))
+        ctx.draw(source, in: CGRect(x: padX, y: padY, width: scaledW, height: scaledH))
 
         let normRect = CGRect(
-            x: CGFloat(pad) / CGFloat(outW),
-            y: CGFloat(pad) / CGFloat(outH),
+            x: CGFloat(padX) / CGFloat(outW),
+            y: CGFloat(padY) / CGFloat(outH),
             width: CGFloat(scaledW) / CGFloat(outW),
             height: CGFloat(scaledH) / CGFloat(outH)
         )
@@ -153,5 +157,62 @@ public enum OCRImagePreprocessor {
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
             provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent
         )
+    }
+}
+
+/// 超长图分段识字的一段：`range` 是沿长边的像素范围（竖图为自上而下的行），`owned` 内的行归这一段，
+/// 重叠区里同一行只保留一次
+public struct OCRStrip: Equatable, Sendable {
+    public let range: Range<Int>
+    public let owned: Range<Int>
+
+    public init(range: Range<Int>, owned: Range<Int>) {
+        self.range = range
+        self.owned = owned
+    }
+}
+
+/// Vision 对长宽比超过约 8 的图一个字都认不出（实测 620×4998 正常，620×6000 起返回空），长截图很容易超过。
+/// 超过 `maxAspect` 时沿长边切成长宽比约 `stripAspect`、相邻重叠 `overlap` 像素的几段分别识别再合并
+public enum OCRStripPlanner {
+    public static let maxAspect = 6
+    public static let stripAspect = 4
+    public static let defaultOverlap = 200
+
+    public static func strips(longLength: Int, crossLength: Int, overlap: Int = defaultOverlap) -> [OCRStrip] {
+        guard longLength > 0, crossLength > 0, longLength > crossLength * maxAspect else {
+            return [OCRStrip(range: 0..<max(0, longLength), owned: 0..<max(0, longLength))]
+        }
+        let stripLength = max(crossLength * stripAspect, overlap * 4)
+        let step = stripLength - overlap
+        var ranges: [Range<Int>] = []
+        var start = 0
+        while true {
+            let end = min(longLength, start + stripLength)
+            ranges.append(max(0, end - stripLength)..<end)
+            if end >= longLength { break }
+            start += step
+        }
+        return ranges.indices.map { i in
+            let lower = i == 0 ? 0 : (ranges[i - 1].upperBound + ranges[i].lowerBound) / 2
+            let upper = i == ranges.count - 1 ? longLength : (ranges[i].upperBound + ranges[i + 1].lowerBound) / 2
+            return OCRStrip(range: ranges[i], owned: lower..<upper)
+        }
+    }
+
+    /// 把一段里的归一化框（Vision 坐标，左下原点）换回整张图的归一化框
+    public static func mapBox(_ box: CGRect, strip: Range<Int>, longLength: Int, vertical: Bool) -> CGRect {
+        let total = CGFloat(max(1, longLength)), span = CGFloat(strip.count)
+        if vertical {
+            let bottom = total - CGFloat(strip.upperBound)
+            return CGRect(x: box.minX, y: (bottom + box.minY * span) / total, width: box.width, height: box.height * span / total)
+        }
+        return CGRect(x: (CGFloat(strip.lowerBound) + box.minX * span) / total, y: box.minY, width: box.width * span / total, height: box.height)
+    }
+
+    /// 整张图里的归一化框中心沿长边落在第几像素（竖图自上而下数）
+    public static func centerPosition(of box: CGRect, longLength: Int, vertical: Bool) -> Int {
+        let total = CGFloat(longLength)
+        return Int(((vertical ? 1 - box.midY : box.midX) * total).rounded(.down))
     }
 }

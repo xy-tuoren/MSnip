@@ -208,7 +208,7 @@ MSnip lives in the menu bar and stays out of the Dock, with zero third-party dep
   - **Area recording** (`⌥R` or `V`): hardware H.264 MP4 (Standard / HD / Original Retina 1:1, at 30 / 60 fps or display refresh rate) with system audio, click ripples, shortcut badges, **8 live recording annotation tools (pen, highlighter, arrow, rectangle, ellipse, step counter, capsule text and spotlight + 2.6 s laser auto-fade & undo/redo)**, and lossless start/end trimming; GIF in Light / Standard / HD streamed to disk via LZ4 so long clips stay light on RAM.
 - **OCR, translation & math to LaTeX** (`⌥E` / `⌥D`):
   - **Translation**: paragraph-level in-place translation (hold mouse to view original) and streaming side-by-side view; Apple offline translation on macOS 15+, LLMs over OpenAI Chat / Responses, Anthropic Messages and Gemini protocols (DeepSeek, Zhipu, Qwen, Doubao, Kimi, Ollama and custom relays with primary / fallback failover), plus Tencent, Baidu, Youdao and DeepL; API keys can be stored in the macOS Keychain;
-  - **OCR**: silent copy (default) or side-by-side view via Apple offline OCR, vision LLMs, Baidu, Tencent, Youdao or custom HTTP endpoints (Umi-OCR / PaddleOCR / RapidOCR), including table-to-Markdown / TSV and QR / barcode scanning;
+  - **OCR**: auto (default: small areas are copied silently; large areas, scrolling captures and long results open side by side), silent copy, or side-by-side view. Captures, scrolling captures, pins, Quick Access and the Shelf all follow this setting, and `⌥` switches to the other mode. Very long scrolling captures are recognized in overlapping strips. Engines: Apple offline OCR, vision LLMs, Baidu, Tencent, Youdao or custom HTTP endpoints (Umi-OCR / PaddleOCR / RapidOCR), including table-to-Markdown / TSV and QR / barcode scanning;
   - **Math**: vision LLMs, SimpleTex, Mathpix or basic offline symbol recognition, previewed instantly with offline MathML and typeset with KaTeX when online.
 
 ## How it compares
@@ -263,7 +263,7 @@ Four built-in global presets or custom bindings; Settings › Shortcuts can scan
 | `F` / `⇧↩` (add `⌥` for single window) | Align to the window underneath / capture a single window with shadow |
 | `B` / `G` (or scroll the top-right knobs) | Corner radius / outer glow (add `⌥` to reset) |
 | `1`–`9` / `R` `A` `D` `W` `N` `M` `E` | Rectangle / ellipse, arrow, pen / highlighter, text, steps, mosaic / blur, spotlight, eraser |
-| `T` / `⇧T` / `Y` | Extract text (silent copy by default) / math recognition / translate in place (add `⌥` for the side-by-side window) |
+| `T` / `⇧T` / `Y` | Extract text (auto picks silent copy or side by side by area size; add `⌥` for the other mode) / math recognition / translate in place (add `⌥` for the side-by-side window) |
 | `L` / `V` | Scrolling capture / record area |
 | `Z` / `X` / `I` / `Tab` | Pixel ruler / copy coordinates / color picker / switch color format |
 

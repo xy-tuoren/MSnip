@@ -18,7 +18,6 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     let dimSnapView = OverlayDimAndSnapView()
     let hudPillView = OverlayHudPillView()
     let shortcutTipsView = OverlayShortcutTipsView()
-    var inPlaceOCRView: LiveTextImageView?
     var inPlaceTranslateView: InPlaceTranslationOverlayView?
     var manualToolbarOrigin: NSPoint?
     var appliedCursorKind: OverlayCursorKind?
@@ -38,7 +37,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     var onFinishCopyColor: ((String, RGBAColor, NSPoint) -> Void)?
     var onFinishCopyText: ((String, NSPoint) -> Void)?
     var onFinishExtractText: ((CGImage, CGFloat, NSScreen, CGRect, OCRDualPaneSeed?) -> Void)?
-    var onFinishSilentOCR: ((CGImage, CGFloat, NSScreen, CGRect) -> Void)?
+    var onFinishSilentOCR: ((CGImage, CGFloat, NSScreen, CGRect, Bool) -> Void)?
     var onFinishRecognizeLatex: ((CGImage, CGFloat, NSScreen, CGRect) -> Void)?
     var onFinishTranslateWindow: ((CGImage, CGFloat, NSScreen, CGRect, OCRDualPaneSeed?) -> Void)?
     var onOpenTranslationSettings: (() -> Void)?
@@ -62,8 +61,6 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     var backdropAspectRatio: BackdropAspectRatio = .auto; var backdropWatermark: String = ""
     var defaultPinGlowStrength: CGFloat = 0.45; var didAdjustGlow: Bool = false
     var magnifierLegendCache: (key: String, image: CGImage)?; var barcodeScanTask: Task<Void, Never>?
-    var inPlaceOCRToken: UInt64 = 0
-    var cachedInPlaceOCR: (rect: CGRect, docCount: Int, seed: OCRDualPaneSeed)?
     var cachedInPlaceTranslate: (rect: CGRect, docCount: Int, seed: OCRDualPaneSeed)?
     var copiedAnnotation: Annotation?; var pasteCascadeCount: Int = 0
 
@@ -149,7 +146,6 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     var selection: CGRect? {
         didSet {
             if selection != oldValue {
-                cachedInPlaceOCR = nil
                 cachedInPlaceTranslate = nil
             }
             if selection != nil { stopSnapGlide() } else { manualToolbarOrigin = nil }
@@ -400,7 +396,6 @@ extension OverlayView {
             cornerSlider.isHidden = true
             saveMenu.isHidden = true
             caliperView.isHidden = true
-            if let ocrV = inPlaceOCRView, let sel = selection { ocrV.frame = sel }
             if let trV = inPlaceTranslateView, let sel = selection { trV.frame = sel }
             return
         }
@@ -513,7 +508,6 @@ extension OverlayView {
             saveMenu.isHidden = true
         }
 
-        if let ocrV = inPlaceOCRView { ocrV.frame = sel }
         if let trV = inPlaceTranslateView { trV.frame = sel }
         syncShortcutTipsView()
     }
@@ -521,7 +515,6 @@ extension OverlayView {
     func clearSelectionFromSibling() {
         cancelTextEditing()
         barcodeScanTask?.cancel(); barcodeScanTask = nil
-        deactivateInPlaceOCR()
         deactivateInPlaceTranslate()
         stopSnapGlide()
         activeSideSlider = nil
@@ -544,7 +537,7 @@ extension OverlayView {
     }
 
     func repositionSubbar() {
-        let shouldShow = !isRecordingMode && !toolbar.isHidden && !toolbar.inPlaceOCRActive && !toolbar.inPlaceTranslateActive && (activeTool != nil || selectedObjectIndex != nil)
+        let shouldShow = !isRecordingMode && !toolbar.isHidden && !toolbar.inPlaceTranslateActive && (activeTool != nil || selectedObjectIndex != nil)
         guard shouldShow else {
             subbar.isHidden = true
             return

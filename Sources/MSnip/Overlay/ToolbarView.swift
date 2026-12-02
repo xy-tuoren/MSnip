@@ -18,9 +18,7 @@ final class ToolbarView: NSView {
         case cycleCornerRadius
         case cycleBackdrop
         case captureWindow
-        case toggleInPlaceOCR
-        case extractTextWindow
-        case silentOCR
+        case ocr(optionHeld: Bool)
         case recognizeLatex
         case toggleInPlaceTranslate
         case translateWindow
@@ -59,7 +57,6 @@ final class ToolbarView: NSView {
     var lastRedactTool: ToolKind = .mosaic
 
     var textCapsule: Bool = false { didSet { if oldValue != textCapsule { markItemsDirty() } } }
-    var inPlaceOCRActive: Bool = false { didSet { if oldValue != inPlaceOCRActive { markItemsDirty() } } }
     var inPlaceTranslateActive: Bool = false { didSet { if oldValue != inPlaceTranslateActive { markItemsDirty() } } }
     var ocrPresentation: OCRDefaultPresentation = .silentCopy { didSet { if oldValue != ocrPresentation { markItemsDirty() } } }
     var translateAutoOpenDualPane: Bool = false { didSet { if oldValue != translateAutoOpenDualPane { markItemsDirty() } } }
@@ -221,12 +218,8 @@ final class ToolbarView: NSView {
         guard let item = items.first(where: { $0.rect.contains(p) && $0.enabled }) else { return }
         if case .quickSave = item.action, event.modifierFlags.contains(.option) {
             onAction?(.save)
-        } else if case .toggleInPlaceOCR = item.action {
-            switch ocrPresentation.resolvedTrigger(inPlaceActive: inPlaceOCRActive, optionHeld: event.modifierFlags.contains(.option)) {
-            case .toggleInPlace:      onAction?(.toggleInPlaceOCR)
-            case .openDualPane:       onAction?(.extractTextWindow)
-            case .silentCopyAndClose: onAction?(.silentOCR)
-            }
+        } else if case .ocr = item.action {
+            onAction?(.ocr(optionHeld: event.modifierFlags.contains(.option)))
         } else if case .toggleInPlaceTranslate = item.action {
             let openDual = event.modifierFlags.contains(.option) ? !translateAutoOpenDualPane : (translateAutoOpenDualPane && !inPlaceTranslateActive)
             onAction?(openDual ? .translateWindow : .toggleInPlaceTranslate)

@@ -24,6 +24,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let pinManager = PinManager()
     let updateChecker = UpdateChecker()
     var hasDelayedCapture = false
+    /// 静默识字的序号：再次发起或点「改看双栏」时递增，旧结果作废
+    var silentOCRToken: UInt64 = 0
     var hasShelfInitialized = false
     var hasQuickAccessInitialized = false
     /// 设置、拼图、识字、公式与权限引导窗口关闭即释放（见 OnDemandWindowSlot），需要时再重建
@@ -189,7 +191,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pinManager.onCountChanged = { [weak self] _ in self?.rebuildMenu() }
         pinManager.onSaveImage = { [weak self] img, scale in self?.performInteractiveSave(img: img, scale: scale) }
         pinManager.onQuickSaveImage = { [weak self] img, scale in self?.performQuickSave(img: img, scale: scale) }
-        pinManager.onExtractOCR = { [weak self] img, scale, scr in self?.ocrController.present(cgImage: img, scaleFactor: scale, screen: scr) }
+        pinManager.onExtractOCR = { [weak self] img, scale, scr in
+            self?.presentOCR(img: img, scale: scale, screen: scr, optionHeld: NSEvent.modifierFlags.contains(.option))
+        }
         pinManager.onTranslateImage = { [weak self] img, scale, scr in self?.ocrController.present(cgImage: img, scaleFactor: scale, screen: scr, autoTranslate: true) }
         pinManager.onGlowStrengthChanged = { [weak self] g in self?.syncPinGlowStrength(g, applyToExistingPins: false) }
     }
@@ -352,8 +356,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ToastHUD.show(message: L("坐标 %@ 已复制", value), near: pt)
         case .extractText(let img, let scale, let scr, let seed):
             ocrController.present(cgImage: img, scaleFactor: scale, screen: scr, autoTranslate: false, seed: seed)
-        case .silentExtractText(let img, let scale, let scr):
-            performSilentOCRCopy(img: img, scale: scale, screen: scr)
+        case .silentExtractText(let img, let scale, let scr, let reviewsLongResult):
+            performSilentOCRCopy(img: img, scale: scale, screen: scr, reviewsLongResult: reviewsLongResult)
         case .recognizeLatex(let img, let scale, let scr):
             latexController.present(cgImage: img, scaleFactor: scale, screen: scr)
         case .translateText(let img, let scale, let scr, let seed):
@@ -493,7 +497,7 @@ extension AppController {
         }
         qa.onOCRImage = { [weak self] img, scale in
             guard let self, let scr = activeScreen() else { return }
-            self.ocrController.present(cgImage: img, scaleFactor: scale, screen: scr, autoTranslate: false)
+            self.presentOCR(img: img, scale: scale, screen: scr, optionHeld: NSEvent.modifierFlags.contains(.option))
         }
         qa.onQuickSaveImage = { [weak self] img, scale in
             self?.performQuickSave(img: img, scale: scale)

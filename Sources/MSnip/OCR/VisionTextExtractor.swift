@@ -249,6 +249,35 @@ enum VisionTextExtractor {
         exactCodeMode: Bool,
         detectBarcodes: Bool = true
     ) -> ([OCRLineObservation], [String]) {
+        // 超长图分段识别（见 OCRStripPlanner）：整张交给 Vision 会一个字都认不出
+        let vertical = cgImage.height >= cgImage.width
+        let longLength = vertical ? cgImage.height : cgImage.width
+        let strips = OCRStripPlanner.strips(longLength: longLength, crossLength: vertical ? cgImage.width : cgImage.height)
+        guard strips.count > 1 else { return recognizeSingleImage(cgImage, exactCodeMode: exactCodeMode, detectBarcodes: detectBarcodes) }
+        var observations: [OCRLineObservation] = []
+        var codes: [String] = []
+        for strip in strips {
+            let r = strip.range
+            let crop = vertical
+                ? CGRect(x: 0, y: r.lowerBound, width: cgImage.width, height: r.count)
+                : CGRect(x: r.lowerBound, y: 0, width: r.count, height: cgImage.height)
+            guard let piece = cgImage.cropping(to: crop) else { continue }
+            let (obs, found) = recognizeSingleImage(piece, exactCodeMode: exactCodeMode, detectBarcodes: detectBarcodes)
+            for o in obs {
+                let box = OCRStripPlanner.mapBox(o.box, strip: r, longLength: longLength, vertical: vertical)
+                guard strip.owned.contains(OCRStripPlanner.centerPosition(of: box, longLength: longLength, vertical: vertical)) else { continue }
+                observations.append(OCRLineObservation(box: box, text: o.text))
+            }
+            for c in found where !codes.contains(c) { codes.append(c) }
+        }
+        return (observations, codes)
+    }
+
+    private static func recognizeSingleImage(
+        _ cgImage: CGImage,
+        exactCodeMode: Bool,
+        detectBarcodes: Bool
+    ) -> ([OCRLineObservation], [String]) {
         let prepared = OCRImagePreprocessor.prepare(cgImage)
         let textReq = makeAccurateTextRequest(exactCodeMode: exactCodeMode)
         var requests: [VNRequest] = [textReq]

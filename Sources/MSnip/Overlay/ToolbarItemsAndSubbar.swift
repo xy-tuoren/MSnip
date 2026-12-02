@@ -113,19 +113,18 @@ extension ToolbarView {
             // 3) 页面内交互与多模态功能键（长截图 / 录视频 / 页内实况识字 / 页内翻译）
             list.append(iconAction(x: &x, y: y, h: h, symbol: "scissors", tip: L("滚动长截图 (%@)", keyUpper(.longShot)), enabled: true, action: .startLongShot))
             list.append(iconAction(x: &x, y: y, h: h, symbol: "video", tip: L("选区录制 GIF / MP4 视频 (%@)", keyUpper(.record)), enabled: true, action: .startRecording))
-            let ocrTip: String = switch (inPlaceOCRActive, ocrPresentation) {
-            case (true, _):           L("正在页内实况识字：可直接划词复制（再次点击返回标注 · ⌥+点击打开双栏面板）")
-            case (false, .dualPane):  L("提取文字：直接打开双栏对照面板 (%@ · ⌥+点击页内划词)", keyUpper(.ocr))
-            case (false, .silentCopy): L("提取文字：直接关闭截图并静默识别复制 (%@ · ⌥+点击打开双栏面板)", keyUpper(.ocr))
+            let ocrTip: String = switch ocrPresentation {
+            case .auto:       L("提取文字：小块区域直接复制，大区域打开双栏对照 (%@ · ⌥+点击换另一种)", keyUpper(.ocr))
+            case .dualPane:   L("提取文字：打开双栏对照面板 (%@ · ⌥+点击静默复制)", keyUpper(.ocr))
+            case .silentCopy: L("提取文字：关闭截图并静默识别复制 (%@ · ⌥+点击打开双栏面板)", keyUpper(.ocr))
             }
             list.append(iconAction(
                 x: &x, y: y, h: h,
                 symbol: "text.viewfinder",
                 tip: ocrTip,
                 enabled: true,
-                active: inPlaceOCRActive,
-                tint: inPlaceOCRActive ? Self.accentBlue : Self.inkDark,
-                action: .toggleInPlaceOCR
+                tint: Self.inkDark,
+                action: .ocr(optionHeld: false)
             ))
             list.append(iconAction(
                 x: &x, y: y, h: h,

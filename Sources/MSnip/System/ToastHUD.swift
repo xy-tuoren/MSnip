@@ -82,6 +82,26 @@ enum ToastHUD {
         present(view: contentView, interactive: isInteractive, near: screenPoint, holdSeconds: holdSeconds)
     }
 
+    /// 耗时任务进行中的提示：不自动消失，可原地改文字，带一个按钮；任务结束时用 `show` 替换或 `dismiss`
+    @discardableResult
+    static func showPending(message: String, actionTitle: String, onAction: @escaping () -> Void) -> PendingToast {
+        dismissImmediate()
+        let view = ToastCardView(rawMessage: message, subtitle: nil, preview: nil, swatch: nil, actionTitle: actionTitle,
+                                 onTrigger: { dismissImmediate(); DispatchQueue.main.async { onAction() } },
+                                 onClose: { dismissImmediate() }, onHoverChanged: nil)
+        present(view: view, interactive: true, near: nil, holdSeconds: nil)
+        return PendingToast(view: view)
+    }
+
+    /// `showPending` 的句柄：提示还在屏幕上（没被别的提示替换）时才更新或关闭
+    @MainActor final class PendingToast {
+        private weak var view: ToastCardView?
+        fileprivate init(view: ToastCardView) { self.view = view }
+        var isVisible: Bool { view.map { activePanel?.contentView === $0 } ?? false }
+        func update(message: String) { if isVisible { view?.updateProgress(message: message, subtitle: nil, progress: nil) } }
+        func dismiss() { if isVisible { dismissImmediate() } }
+    }
+
     /// 持久进度提示卡（下载/校验等耗时操作）：原地更新文字与底部进度条，不闪屏、不自动消失，直到下一次 `show` 或 `dismissImmediate` 替换
     @inline(never)
     static func showProgress(message: String, subtitle: String? = nil, progress: Double) {

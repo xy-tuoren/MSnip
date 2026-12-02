@@ -98,7 +98,6 @@ extension OverlayView {
 
     func activateInPlaceTranslate(targetLangOverride: TranslationTargetLang? = nil) {
         commitTextEditing()
-        deactivateInPlaceOCR()
         if selection == nil, let snap = hoveredAutoRect { selection = snap }
         guard let sel = selection, sel.width >= 12, sel.height >= 12 else {
             ToastHUD.show(message: L("请先框选需要原位翻译的区域"))

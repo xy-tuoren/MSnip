@@ -21,8 +21,7 @@ extension OverlayView {
         let letter = ansiLetter(for: event.keyCode) ?? (event.charactersIgnoringModifiers?.lowercased() ?? "")
         switch letter {
         case "c":
-            if toolbar.inPlaceOCRActive, let liveV = inPlaceOCRView, liveV.copySelectionIfActive() { ToastHUD.show(message: L("已复制划选文字")) }
-            else if !shift, let idx = selectedObjectIndex, doc.objects.indices.contains(idx) {
+            if !shift, let idx = selectedObjectIndex, doc.objects.indices.contains(idx) {
                 copiedAnnotation = doc.objects[idx]; pasteCascadeCount = 0; ToastHUD.show(message: L("已复制标注图形 · 按 ⌘V 粘贴（⌘D 直接克隆）"))
             } else { exportAndFinish(mode: shift ? .copyWithPath : .copy) }
             return true
@@ -31,7 +30,7 @@ extension OverlayView {
         case "s": if shift { exportAndFinish(mode: .save) } else { quickSaveInPlace() }; return true
         case "b": toggleTextCapsuleMode(); return true
         case "a": selection = bounds; return true
-        case "o": exportAndFinish(mode: ocrPresentation == .silentCopy ? .silentOCR : .extractText); return true
+        case "o": runOCR(optionHeld: false); return true
         case "z", "y": performUndoRedo(isRedo: (letter == "y") || shift); return true
         default: return false
         }
@@ -160,11 +159,7 @@ extension OverlayView {
         switch act {
         case .copy:
             if selection != nil && !opt && !eyedropperActive {
-                if toolbar.inPlaceOCRActive, let liveV = inPlaceOCRView, liveV.copySelectionIfActive() {
-                    ToastHUD.show(message: L("已复制划选文字"))
-                } else {
-                    exportAndFinish(mode: .copy)
-                }
+                exportAndFinish(mode: .copy)
             } else if selection != nil {
                 if let sample = samplePixelAtCursor() {
                     let txt = sample.color.formatted(as: colorCopyFormat)
@@ -188,15 +183,11 @@ extension OverlayView {
         case .step:       toggleToolShortcut(.step)
         case .caliper:    if !shift && !opt && !isRepeat { caliperActive.toggle() }
         case .ocr:
-            if shift { exportAndFinish(mode: .recognizeLatex) } else {
-                switch ocrPresentation.resolvedTrigger(inPlaceActive: toolbar.inPlaceOCRActive, optionHeld: opt) {
-                case .toggleInPlace:      toggleInPlaceOCR()
-                case .openDualPane:       exportAndFinish(mode: .extractText)
-                case .silentCopyAndClose: exportAndFinish(mode: .silentOCR)
-                }
-            }
+            if shift { exportAndFinish(mode: .recognizeLatex) } else { runOCR(optionHeld: opt) }
         case .translate:
-            if opt != translateAutoOpenDualPane { exportAndFinish(mode: .translateWindow) } else { toggleInPlaceTranslate() }
+            // 与工具栏翻译按钮同一规则：原位译文已打开时再按一次是收起它
+            let openDual = opt ? !translateAutoOpenDualPane : (translateAutoOpenDualPane && !toolbar.inPlaceTranslateActive)
+            if openDual { exportAndFinish(mode: .translateWindow) } else { toggleInPlaceTranslate() }
         case .longShot:   beginLongShot()
         case .record:     if !isRepeat { toggleRecordingMode() }
         case .cornerRadius: toggleCornerRadiusSlider(resetOnly: opt)
@@ -252,7 +243,6 @@ extension OverlayView {
 
     private func toggleToolShortcut(_ tool: ToolKind) {
         eyedropperActive = false
-        deactivateInPlaceOCR()
         deactivateInPlaceTranslate()
         if selection == nil, let snap = hoveredAutoRect { selection = snap }
         activeTool = (activeTool == tool) ? nil : tool
@@ -272,7 +262,6 @@ extension OverlayView {
         else if eyedropperActive { eyedropperActive = false }
         else if activeSideSlider != nil { activeSideSlider = nil; updateToolbarLayout() }
         else if toolbar.inPlaceTranslateActive { deactivateInPlaceTranslate() }
-        else if toolbar.inPlaceOCRActive { deactivateInPlaceOCR() }
         else if selectedObjectIndex != nil { selectedObjectIndex = nil }
         else if activeTool != nil { activeTool = nil; updateToolbarLayout() }
         else if selection != nil && (doc.isEmpty || isRecordingMode) {
@@ -307,7 +296,7 @@ extension OverlayView {
         if eyedropperActive { eyedropperActive = false; return }
         if selection != nil || dragOp != nil {
             dragOp = nil; draftAnnotation = nil; activeTool = nil; selectedObjectIndex = nil
-            deactivateInPlaceOCR(); deactivateInPlaceTranslate()
+            deactivateInPlaceTranslate()
             activeSideSlider = nil; cornerRadiusRatio = 0; glowStrength = 0; didAdjustGlow = false
             doc = AnnotationDocument(); selection = nil
             lastMousePoint = convert(event.locationInWindow, from: nil)
@@ -322,7 +311,14 @@ extension OverlayView {
 
 /// 覆盖层的标注草稿构建、取色/坐标复制、1px 边缘微调与导出烘焙扩展
 extension OverlayView {
-    enum FinishMode: Equatable { case copy, copyWithPath, save, quickSave, saveToFolder(String), pin, extractText, silentOCR, recognizeLatex, translateWindow }
+    enum FinishMode: Equatable { case copy, copyWithPath, save, quickSave, saveToFolder(String), pin, extractText, silentOCR(reviewsLongResult: Bool), recognizeLatex, translateWindow }
+
+    /// 识字统一入口：按「默认展示方式」与选区大小决定静默直拷还是打开双栏，`optionHeld` 换成另一种（见 `OCRDefaultPresentation.decide`）
+    func runOCR(optionHeld: Bool) {
+        guard let rect = selection ?? hoveredAutoRect else { return }
+        let decision = ocrPresentation.decide(imageSizePt: rect.size, screenSizePt: bounds.size, optionHeld: optionHeld)
+        exportAndFinish(mode: decision.opensDualPane ? .extractText : .silentOCR(reviewsLongResult: decision.reviewsLongResult))
+    }
 
     func currentExportableImage(for targetRect: CGRect, plainForOCR: Bool, includeGlow: Bool = true) -> CGImage? {
         let baseImg: CGImage?
@@ -377,7 +373,11 @@ extension OverlayView {
 
     func exportAndFinish(mode: FinishMode) {
         commitTextEditing()
-        let isPlainOCR = (mode == .extractText || mode == .silentOCR || mode == .recognizeLatex || mode == .translateWindow)
+        let isPlainOCR: Bool
+        switch mode {
+        case .extractText, .silentOCR, .recognizeLatex, .translateWindow: isPlainOCR = true
+        default: isPlainOCR = false
+        }
         guard let targetRect = selection ?? hoveredAutoRect,
               targetRect.width >= 2, targetRect.height >= 2,
               let baked = currentExportableImage(for: targetRect, plainForOCR: isPlainOCR, includeGlow: mode != .pin) else { return }
@@ -393,14 +393,13 @@ extension OverlayView {
             let snappedOrigin = CGPoint(x: round(targetRect.minX * s) / s, y: round(targetRect.minY * s) / s)
             onFinishPin?(baked, snapshot.scaleFactor, snappedOrigin, snapshot.screen, targetRect, didAdjustGlow ? glowStrength : nil)
         case .extractText:
-            let ocrSeed = (cachedInPlaceOCR?.rect == targetRect && cachedInPlaceOCR?.docCount == doc.objects.count) ? cachedInPlaceOCR?.seed : nil
-            onFinishExtractText?(baked, snapshot.scaleFactor, snapshot.screen, targetRect, ocrSeed)
-        case .silentOCR:       onFinishSilentOCR?(baked, snapshot.scaleFactor, snapshot.screen, targetRect)
+            onFinishExtractText?(baked, snapshot.scaleFactor, snapshot.screen, targetRect, nil)
+        case .silentOCR(let reviewsLongResult):
+            onFinishSilentOCR?(baked, snapshot.scaleFactor, snapshot.screen, targetRect, reviewsLongResult)
         case .recognizeLatex:  onFinishRecognizeLatex?(baked, snapshot.scaleFactor, snapshot.screen, targetRect)
         case .translateWindow:
             let trSeed = (cachedInPlaceTranslate?.rect == targetRect && cachedInPlaceTranslate?.docCount == doc.objects.count)
-                ? cachedInPlaceTranslate?.seed
-                : ((cachedInPlaceOCR?.rect == targetRect && cachedInPlaceOCR?.docCount == doc.objects.count) ? cachedInPlaceOCR?.seed : nil)
+                ? cachedInPlaceTranslate?.seed : nil
             onFinishTranslateWindow?(baked, snapshot.scaleFactor, snapshot.screen, targetRect, trSeed)
         }
     }

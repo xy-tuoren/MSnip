@@ -62,19 +62,71 @@ func testOCRTextFormatterModes() {
         "transcript 英文跨行连字符应自动消去: got \(mergedTrans)"
     )
 
-    // 4. 测试 OCR 两种默认方式（静默直拷 / 双栏面板）及页内划词临时态在工具栏与快捷键下的统一路由矩阵
-    check(OCRDefaultPresentation.dualPane.resolvedTrigger(inPlaceActive: false, optionHeld: false) == .openDualPane,
-          "双栏面板默认触发应打开双栏对照窗")
-    check(OCRDefaultPresentation.dualPane.resolvedTrigger(inPlaceActive: false, optionHeld: true) == .toggleInPlace,
-          "双栏面板按住 ⌥ 应临时进入页内划词")
-    check(OCRDefaultPresentation.dualPane.resolvedTrigger(inPlaceActive: true, optionHeld: false) == .toggleInPlace,
-          "已处于原位划词态时再次普通触发应退出原位态而非直接跳双栏")
-    check(OCRDefaultPresentation.silentCopy.resolvedTrigger(inPlaceActive: false, optionHeld: false) == .silentCopyAndClose,
-          "静默直拷默认触发应直接关闭截图窗口并后台静默识别复制")
-    check(OCRDefaultPresentation.silentCopy.resolvedTrigger(inPlaceActive: false, optionHeld: true) == .openDualPane,
-          "静默直拷按住 ⌥ 应临时打开双栏面板")
-    check(OCRDefaultPresentation.silentCopy.resolvedTrigger(inPlaceActive: true, optionHeld: true) == .openDualPane,
-          "原位划词激活态按住 ⌥ 应切换至双栏对照窗")
+    // 4. 识字呈现方式：自动按区域大小分流，⌥ 换成另一种，自动选了静默时大段文字仍打开双栏核对
+    let screen = CGSize(width: 1920, height: 1080)
+    let small = CGSize(width: 600, height: 120), tall = CGSize(width: 500, height: 520), wide = CGSize(width: 1500, height: 480)
+    check(OCRDefaultPresentation.auto.decide(imageSizePt: small, screenSizePt: screen) == OCRPresentationDecision(opensDualPane: false, reviewsLongResult: true),
+          "自动：小块区域静默直拷，结果太长时再打开双栏")
+    check(OCRDefaultPresentation.auto.decide(imageSizePt: tall, screenSizePt: screen).opensDualPane, "自动：高于 400 点的区域直接打开双栏")
+    check(OCRDefaultPresentation.auto.decide(imageSizePt: wide, screenSizePt: screen).opensDualPane, "自动：超过屏幕三分之一面积的区域直接打开双栏")
+    check(!OCRDefaultPresentation.auto.decide(imageSizePt: CGSize(width: 1500, height: 300), screenSizePt: screen).opensDualPane,
+          "自动：又宽又矮、面积不到三分之一的区域仍静默直拷")
+    check(OCRDefaultPresentation.auto.decide(imageSizePt: small, screenSizePt: screen, isLongImage: true).opensDualPane, "自动：长截图总是打开双栏")
+    check(OCRDefaultPresentation.auto.decide(imageSizePt: small, screenSizePt: screen, optionHeld: true) == OCRPresentationDecision(opensDualPane: true, reviewsLongResult: false),
+          "自动：按住 ⌥ 换成双栏")
+    check(OCRDefaultPresentation.auto.decide(imageSizePt: tall, screenSizePt: screen, optionHeld: true) == OCRPresentationDecision(opensDualPane: false, reviewsLongResult: false),
+          "自动：大区域按住 ⌥ 换成静默直拷，且不再自动弹出双栏")
+    check(OCRDefaultPresentation.silentCopy.decide(imageSizePt: tall, screenSizePt: screen, isLongImage: true) == OCRPresentationDecision(opensDualPane: false, reviewsLongResult: false),
+          "静默直拷：不论大小都静默，也不自动弹出双栏")
+    check(OCRDefaultPresentation.silentCopy.decide(imageSizePt: small, screenSizePt: screen, optionHeld: true).opensDualPane, "静默直拷：按住 ⌥ 换成双栏")
+    check(OCRDefaultPresentation.dualPane.decide(imageSizePt: small, screenSizePt: screen).opensDualPane, "双栏面板：小区域也打开双栏")
+    check(OCRDefaultPresentation.dualPane.decide(imageSizePt: small, screenSizePt: screen, optionHeld: true) == OCRPresentationDecision(opensDualPane: false, reviewsLongResult: false),
+          "双栏面板：按住 ⌥ 换成静默直拷")
+    let fifteen = (1...15).map { "line \($0)" }.joined(separator: "\n")
+    check(!OCRAutoPresentation.needsReview(text: fifteen + "\n\n  \n", hasTable: false), "15 行以内（空行不算）不需要核对")
+    check(OCRAutoPresentation.needsReview(text: fifteen + "\nline 16", hasTable: false), "超过 15 行需要打开双栏核对")
+    check(OCRAutoPresentation.needsReview(text: "a\tb", hasTable: true), "认出表格需要打开双栏核对")
+
+    // 4b. 超长图分段：不超过 6 倍不切；超过时每段覆盖全图、相邻重叠，归属区首尾相接，坐标换回整图后每行只保留一次
+    check(OCRStripPlanner.strips(longLength: 3600, crossLength: 620).count == 1, "长宽比不超过 6 时整张识别")
+    let plan = OCRStripPlanner.strips(longLength: 11468, crossLength: 620)
+    check(plan.count >= 5 && plan.first?.range.lowerBound == 0 && plan.last?.range.upperBound == 11468, "超长图分段覆盖整张图")
+    check(plan.allSatisfy { $0.range.count == 2480 }, "每段长度为宽度的 4 倍")
+    check(zip(plan, plan.dropFirst()).allSatisfy { $0.range.upperBound - $1.range.lowerBound >= OCRStripPlanner.defaultOverlap }, "相邻两段至少重叠 200 像素")
+    check(zip(plan, plan.dropFirst()).allSatisfy { $0.owned.upperBound == $1.owned.lowerBound } && plan.first?.owned.lowerBound == 0 && plan.last?.owned.upperBound == 11468,
+          "归属区首尾相接，不漏也不重")
+    check(plan.allSatisfy { $0.range.lowerBound <= $0.owned.lowerBound && $0.owned.upperBound <= $0.range.upperBound }, "归属区在本段范围内")
+    // 一行字在整图第 2400–2430 行（落在第一、二段的重叠区），两段都认出它，只能留一次
+    let lineTop = 2400, lineBottom = 2430
+    var kept = 0
+    for strip in plan where strip.range.lowerBound <= lineTop && lineBottom <= strip.range.upperBound {
+        let span = CGFloat(strip.range.count)
+        let local = CGRect(x: 0.1, y: (CGFloat(strip.range.upperBound - lineBottom)) / span, width: 0.5, height: CGFloat(lineBottom - lineTop) / span)
+        let full = OCRStripPlanner.mapBox(local, strip: strip.range, longLength: 11468, vertical: true)
+        check(abs(full.minY - CGFloat(11468 - lineBottom) / 11468) < 1e-6 && abs(full.height - 30.0 / 11468) < 1e-6, "分段框换回整图坐标")
+        if strip.owned.contains(OCRStripPlanner.centerPosition(of: full, longLength: 11468, vertical: true)) { kept += 1 }
+    }
+    check(kept == 1, "重叠区里的同一行只保留一次")
+    let widePlan = OCRStripPlanner.strips(longLength: 9000, crossLength: 400)
+    let wbox = OCRStripPlanner.mapBox(CGRect(x: 0.5, y: 0.2, width: 0.1, height: 0.3), strip: widePlan[1].range, longLength: 9000, vertical: false)
+    check(abs(wbox.minX - (CGFloat(widePlan[1].range.lowerBound) + 0.5 * CGFloat(widePlan[1].range.count)) / 9000) < 1e-6 && wbox.minY == 0.2, "横向长图按列换回整图坐标")
+
+    // 4c. 预处理留白：不放大的竖长图左右不留白（否则 Vision 漏掉一半以上的行），其他图四边留白
+    func blankImage(_ w: Int, _ h: Int) -> CGImage {
+        let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(gray: 0.1, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        return ctx.makeImage()!
+    }
+    let tallPrep = OCRImagePreprocessor.prepare(blankImage(620, 2480))
+    check(tallPrep.cgImage.width == 620 && tallPrep.contentNormalizedRect.minX == 0 && tallPrep.contentNormalizedRect.width == 1
+          && tallPrep.cgImage.height > 2480, "不放大的竖长图只在上下留白")
+    let tallMapped = tallPrep.mapBoxBack(CGRect(x: 0.2, y: tallPrep.contentNormalizedRect.minY, width: 0.5, height: tallPrep.contentNormalizedRect.height))
+    check(abs(tallMapped.minX - 0.2) < 1e-6 && abs(tallMapped.minY) < 1e-6 && abs(tallMapped.height - 1) < 1e-6, "只留上下白时框仍能换回原图坐标")
+    let screenPrep = OCRImagePreprocessor.prepare(blankImage(1920, 1080))
+    check(screenPrep.cgImage.width > 1920 && screenPrep.contentNormalizedRect.minX > 0, "整屏这类横图仍四边留白")
+    let smallTall = OCRImagePreprocessor.prepare(blankImage(300, 900))
+    check(smallTall.upscaleFactor > 1.05 && smallTall.contentNormalizedRect.minX > 0, "放大过的竖图仍四边留白")
 
     // 5. 测试统一 OCR 识字配置持久化与多模态大模型解析优先级（指定接口 → 当前活跃大模型 → 首个已就绪大模型）
     let tmpOCR = FileManager.default.temporaryDirectory.appendingPathComponent("msnip_ocr_cfg_\(UUID().uuidString).json")

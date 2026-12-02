@@ -14,7 +14,6 @@ extension OverlayView {
         case .selectTool(let tool):
             eyedropperActive = false
             if tool != nil {
-                deactivateInPlaceOCR()
                 deactivateInPlaceTranslate()
                 selectedObjectIndex = nil
             }
@@ -61,12 +60,8 @@ extension OverlayView {
             } else {
                 snapSelectionToUnderlyingWindow()
             }
-        case .toggleInPlaceOCR:
-            toggleInPlaceOCR()
-        case .extractTextWindow:
-            exportAndFinish(mode: .extractText)
-        case .silentOCR:
-            exportAndFinish(mode: .silentOCR)
+        case .ocr(let optionHeld):
+            runOCR(optionHeld: optionHeld)
         case .recognizeLatex:
             exportAndFinish(mode: .recognizeLatex)
         case .toggleInPlaceTranslate:
@@ -114,7 +109,6 @@ extension OverlayView {
 
     func beginLongShot() {
         commitTextEditing()
-        deactivateInPlaceOCR()
         deactivateInPlaceTranslate()
         guard let raw = selection ?? hoveredAutoRect else {
             ToastHUD.show(message: L("请先框选或悬停要滚动截取的区域"))
@@ -175,8 +169,7 @@ extension OverlayView {
     func setRecordingMode(_ enabled: Bool, notifySiblings: Bool) {
         commitTextEditing()
         if enabled {
-            deactivateInPlaceOCR()
-            deactivateInPlaceTranslate()
+                deactivateInPlaceTranslate()
             eyedropperActive = false
             activeTool = nil
             selectedObjectIndex = nil
@@ -198,12 +191,9 @@ extension OverlayView {
         switch quickLaunchMode {
         case .standard, .quickRecord: break
         case .quickSilentOCR:
-            exportAndFinish(mode: .silentOCR)
+            exportAndFinish(mode: .silentOCR(reviewsLongResult: false))
         case .quickOCR:
-            switch ocrPresentation {
-            case .dualPane:   exportAndFinish(mode: .extractText)
-            case .silentCopy: exportAndFinish(mode: .silentOCR)
-            }
+            runOCR(optionHeld: false)
         case .quickTranslate:
             if translateAutoOpenDualPane { exportAndFinish(mode: .translateWindow) } else { activateInPlaceTranslate() }
         case .quickLongShot:  beginLongShot()
@@ -213,7 +203,6 @@ extension OverlayView {
 
     func confirmBeginRegionRecording() {
         commitTextEditing()
-        deactivateInPlaceOCR()
         deactivateInPlaceTranslate()
         guard let raw = selection ?? hoveredAutoRect else {
             ToastHUD.show(message: L("请先点击窗口或拖拽框选要录制的区域"))

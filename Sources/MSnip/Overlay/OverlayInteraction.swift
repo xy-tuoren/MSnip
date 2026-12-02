@@ -65,7 +65,6 @@ extension OverlayView {
             invalidateMagnifierMove(from: prevPt, to: p)
             return
         }
-        if toolbar.inPlaceOCRActive, let sel = selection, sel.contains(p) { invalidateMagnifierMove(from: prevPt, to: p); return }
         if eyedropperActive { applyCursor(.crosshair); invalidateMagnifierMove(from: prevPt, to: p); return }
         if let sel = selection {
             if Geometry.hitHandle(at: p, in: sel) != nil { applyCursor(.crosshair) }
@@ -118,7 +117,7 @@ extension OverlayView {
         }
 
         // 双击正式选区内部：录屏模式下直接开始倒计时录屏；否则双击文字重编辑或一键复制退出
-        if event.clickCount == 2, let sel = selection, sel.contains(p), !toolbar.inPlaceOCRActive {
+        if event.clickCount == 2, let sel = selection, sel.contains(p) {
             if isRecordingMode {
                 confirmBeginRegionRecording()
                 return
@@ -149,14 +148,13 @@ extension OverlayView {
         }
 
         if let handle = Geometry.hitHandle(at: p, in: sel) {
-            deactivateInPlaceOCR()
             deactivateInPlaceTranslate()
             selectedObjectIndex = nil
             dragOp = .resizingSelection(handle: handle, initialRect: sel, mouseStart: p)
             return
         }
 
-        if (toolbar.inPlaceOCRActive || toolbar.inPlaceTranslateActive) && sel.contains(p) {
+        if toolbar.inPlaceTranslateActive && sel.contains(p) {
             return
         }
 

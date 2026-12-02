@@ -1,35 +1,70 @@
 import CoreGraphics
 import Foundation
 
-/// 快捷识字（OCR）默认呈现方式：静默直拷（松手即退、后台识别直写剪贴板，默认）/ 双栏对照窗；
-/// 页内实况划词不再作为默认方式，只在双栏模式下按住 ⌥ 临时进入。旧配置里的 `inPlace` 解码失败后回落到静默直拷
+/// 识字（OCR）默认呈现方式。所有识字入口（截图、长截图、贴图、速览卡、暂存架、菜单栏历史）都按它执行：
+/// - 自动（默认）：小块区域静默直拷；大区域和长截图直接打开双栏对照。大段文字不对照原图几乎没法核对。
+/// - 静默直拷：关闭截图并在后台识别，结果直接写进剪贴板。
+/// - 双栏面板：打开原图与文字的双栏对照窗。
+/// 按住 ⌥ 换成另一种（静默 ↔ 双栏）。旧配置里的 `inPlace`（页内划词，已移除）解码失败后按自动处理
 public enum OCRDefaultPresentation: String, CaseIterable, Codable, Sendable {
+    case auto = "auto"
     case silentCopy = "silentCopy"
     case dualPane   = "dualPane"
 
     public var title: String {
         switch self {
+        case .auto:       return L("自动")
         case .silentCopy: return L("静默直拷")
         case .dualPane:   return L("双栏面板")
         }
     }
 
-    /// 统一解析画布工具栏按钮与快捷键触发 OCR 时的最终动作（支持 `⌥` 临时切换与原位态退出）
-    public func resolvedTrigger(inPlaceActive: Bool, optionHeld: Bool) -> OCRResolvedTrigger {
-        if inPlaceActive { return optionHeld ? .openDualPane : .toggleInPlace }
-        if optionHeld { return self == .dualPane ? .toggleInPlace : .openDualPane }
+    /// 识别前决定怎么呈现。`imageSizePt` 是要识别的图在屏幕上的逻辑尺寸，`screenSizePt` 是所在屏幕的逻辑尺寸
+    public func decide(imageSizePt: CGSize, screenSizePt: CGSize, isLongImage: Bool = false, optionHeld: Bool = false) -> OCRPresentationDecision {
+        let dual: Bool
         switch self {
-        case .dualPane:   return .openDualPane
-        case .silentCopy: return .silentCopyAndClose
+        case .silentCopy: dual = false
+        case .dualPane:   dual = true
+        case .auto:       dual = isLongImage || OCRAutoPresentation.isLarge(imageSizePt, screenSizePt: screenSizePt)
         }
+        let opensDual = optionHeld ? !dual : dual
+        // 自动选了静默、又不是按 ⌥ 换来的：识别出大段文字时仍打开双栏核对
+        return OCRPresentationDecision(opensDualPane: opensDual, reviewsLongResult: self == .auto && !optionHeld && !opensDual)
     }
 }
 
-/// 截图画布触发 OCR 后的统一路由动作
-public enum OCRResolvedTrigger: Equatable, Sendable {
-    case toggleInPlace
-    case openDualPane
-    case silentCopyAndClose
+/// 一次识字该怎么呈现
+public struct OCRPresentationDecision: Equatable, Sendable {
+    /// 直接打开双栏对照窗；否则静默识别并复制
+    public let opensDualPane: Bool
+    /// 静默识别完成后，若文字很多（见 `OCRAutoPresentation.needsReview`）照样复制，再打开双栏核对
+    public let reviewsLongResult: Bool
+
+    public init(opensDualPane: Bool, reviewsLongResult: Bool) {
+        self.opensDualPane = opensDualPane
+        self.reviewsLongResult = reviewsLongResult
+    }
+}
+
+/// 「自动」方式的取舍阈值
+public enum OCRAutoPresentation {
+    /// 选区高于这个值（逻辑点）就算大区域
+    public static let largeHeightPt: CGFloat = 400
+    /// 选区面积超过屏幕的这个比例也算大区域
+    public static let largeAreaFraction: CGFloat = 1.0 / 3.0
+    /// 静默识别出超过这么多行，就打开双栏核对
+    public static let reviewLineCount = 15
+
+    public static func isLarge(_ size: CGSize, screenSizePt: CGSize) -> Bool {
+        if size.height > largeHeightPt { return true }
+        let screenArea = screenSizePt.width * screenSizePt.height
+        return screenArea > 0 && size.width * size.height > screenArea * largeAreaFraction
+    }
+
+    /// 识别结果需要对照原图核对：行数多，或认出了表格
+    public static func needsReview(text: String, hasTable: Bool) -> Bool {
+        hasTable || text.split(whereSeparator: \.isNewline).filter { !$0.allSatisfy(\.isWhitespace) }.count > reviewLineCount
+    }
 }
 
 /// 命令行参数与 `msnip://` URL Scheme 统一启动动作（适配 Raycast / Alfred / Apple Shortcuts / 终端联动）

@@ -284,7 +284,7 @@ extension AppController {
             pinManager.pin(cgImage: cg, scaleFactor: entry.scaleFactor, topLeftOnScreen: nil, screen: scr)
             ToastHUD.show(message: L("已将历史截图贴到屏幕"))
         } else if mods.contains(.shift), let scr = MSnipUITheme.activeScreen {
-            ocrController.present(cgImage: cg, scaleFactor: entry.scaleFactor, screen: scr, autoTranslate: false)
+            presentOCR(img: cg, scale: entry.scaleFactor, screen: scr)
         } else {
             ClipboardAndSave.copyToClipboard(cgImage: cg, scaleFactor: entry.scaleFactor)
             ToastHUD.show(message: L("已恢复历史截图到剪贴板 · %@ × %@", entry.pixelWidth, entry.pixelHeight))

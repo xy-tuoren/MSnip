@@ -79,10 +79,10 @@ extension TranslationSettingsWindow {
         let ocrCard = GeekCardView(frame: NSRect(x: cardX, y: 0, width: cardW, height: rowH * 3))
         content.addSubview(ocrCard); ocrLatex.ocrCard = ocrCard
 
-        let ocrTip = L("静默直拷：不打开双栏，提取完直接关闭截图页并复制；双栏面板：打开双栏对照窗（按住 ⌥ 点击可临时切换）")
+        let ocrTip = L("自动：小块区域直接复制；大区域、长截图或识别出大量文字时打开双栏对照。静默直拷：关闭截图并复制，不打开双栏。双栏面板：总是打开双栏对照窗。截图、长截图、贴图、速览卡与暂存架的识字都按这里执行，按住 ⌥ 点击可换成另一种")
         addRowLabel(L("默认展示方式"), y: 0, height: rowH, in: ocrCard, toolTip: ocrTip)
         let modeSeg = GeekSegmentControl(items: OCRDefaultPresentation.allCases.map(\.title), selectedIndex: 0)
-        modeSeg.toolTip = ocrTip; modeSeg.frame = NSRect(x: cardW - insetX - 200, y: ctrlY, width: 200, height: ctrlH)
+        modeSeg.toolTip = ocrTip; modeSeg.frame = NSRect(x: cardW - insetX - 276, y: ctrlY, width: 276, height: ctrlH)
         modeSeg.onSelect = { [weak self] idx in
             let all = OCRDefaultPresentation.allCases
             guard all.indices.contains(idx) else { return }
@@ -362,7 +362,7 @@ extension TranslationSettingsWindow {
         let trCard = GeekCardView(frame: NSRect(x: cardX, y: 0, width: cardW, height: rowH * 4))
         content.addSubview(trCard); ocrLatex.transCard = trCard
 
-        let trModeTip = L("原位译文：在截图选区内直接悬浮替换译文；双栏面板：打开双栏流式翻译对照窗（按住 ⌥ 点击可临时切换）")
+        let trModeTip = L("原位译文：在截图选区内直接悬浮替换译文；双栏面板：打开双栏流式翻译对照窗（按住 ⌥ 点击可临时切换）。只对截图时生效，翻译贴图和长截图总是打开双栏面板")
         addRowLabel(L("默认展示方式"), y: 0, height: rowH, in: trCard, toolTip: trModeTip)
         let trModeSeg = GeekSegmentControl(items: [L("原位译文"), L("双栏面板")], selectedIndex: 0)
         trModeSeg.toolTip = trModeTip; trModeSeg.frame = NSRect(x: cardW - insetX - 200, y: ctrlY, width: 200, height: ctrlH)
