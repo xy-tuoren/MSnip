@@ -32,7 +32,7 @@ final class TextTranslatePanel: NSPanel {
     }
 }
 
-/// 独立纯文本翻译浮窗控制器（划词翻译 + 输入翻译合体，关闭即按 `OnDemandWindowSlot` 彻底释放视图与图层内存）
+/// 独立纯文本翻译浮窗控制器（划词 + 输入 + 多引擎并行对照 + 原生词典/TTS + 快捷模式 + 弹性高度；关闭即释放）
 @MainActor
 final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextViewDelegate, ReleasableWindowOwner {
     var onWindowClosed: (() -> Void)?
@@ -47,9 +47,8 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
     var window: TextTranslatePanel?
     var editorFontSize: CGFloat = 13.5
 
-    // 顶栏与语种控制条
-    var titleLabel: NSTextField!
-    var topStatusLabel: NSTextField!
+    // 顶栏与语种控制行
+    var modeBar: TextTranslateModeBar!
     var historyBtn: OCRPillButton!
     var settingsBtn: OCRPillButton!
     var themeBtn: OCRPillButton!
@@ -60,6 +59,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
     var swapLangBtn: OCRPillButton!
     var targetLangPill: LightDropdownPill!
     var enginePill: LightDropdownPill!
+    var compareBtn: OCRPillButton!
 
     // 辅助功能未授权轻提醒（仅划词入口且未授权时显示）
     var axBanner: NSView!
@@ -73,19 +73,21 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
     var sourceCountLabel: NSTextField!
     var mergeLinesBtn: OCRPillButton!
     var splitCodeBtn: OCRPillButton!
+    var sourceSpeakBtn: OCRPillButton!
     var clearBtn: OCRPillButton!
     var translateNowBtn: OCRPillButton!
     var sourceScrollView: NSScrollView!
     var sourceTextView: NSTextView!
     var sourcePlaceholderLabel: NSTextField!
 
-    // 译文卡片
-    var resultCard: NSView!
-    var resultDivider: NSView!
-    var resultHeaderLabel: NSTextField!
-    var resultBadgeLabel: NSTextField!
-    var resultScrollView: NSScrollView!
-    var resultTextView: NSTextView!
+    // 可选系统内建词典卡片（查词时毫秒弹出）
+    var dictionaryCard: DictionaryCardView!
+
+    // 译文卡片组（单引擎直接展示单卡，多引擎并行时在滚动区内垂直并排流式展示）
+    var resultsScrollView: NSScrollView!
+    var resultsDocView: NSView!
+    var resultCards: [TranslationResultCardView] = []
+    var selectedResultCardKey: String?
 
     // 底栏
     var hintLabel: NSTextField!
@@ -93,24 +95,48 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
     var copyBtn: OCRPillButton!
 
     // 会话状态
+    let speechPronouncer = SpeechPronouncer()
     var sourceApp: NSRunningApplication?
     var rawSourceBeforeMerge: String?
+    var currentDictEntry: SystemDictionaryEntry?
+    var selectedMode: TranslationTaskMode = .translate
     var isPinned: Bool = ResultWindowKind.textTranslate.isAlwaysOnTop
     var autoMergeLines: Bool = TranslationService.shared.settings.autoMergeLineBreaks
     var selectedSourceLang: TranslationSourceLang = TranslationService.shared.settings.sourceLang
     var selectedTargetLang: TranslationTargetLang = TranslationService.shared.settings.targetLang
     var selectedEngineID: UUID? = TranslationService.shared.settings.activeProfileID
+    var compareProfileIDs: [UUID] = TranslationService.shared.settings.compareProfileIDs
     var needsAccessibilityBanner = false
     var isSuppressingAutoClose = false
     var isApplyingProgrammaticSourceEdit = false
+    var isProgrammaticResize = false
+    var userManuallyResized = false
     var translationToken: UInt64 = 0
     var translationTask: Task<Void, Never>?
+    var dictionaryTask: Task<Void, Never>?
     var pendingAutoCloseWork: DispatchWorkItem?
+    var copyFeedbackWork: DispatchWorkItem?
     nonisolated(unsafe) var appearanceObserver: NSObjectProtocol?
 
     deinit {
         if let obs = appearanceObserver { NotificationCenter.default.removeObserver(obs) }
     }
+
+    var activeCompareProfiles: [TranslationProviderProfile] {
+        let enabled = TranslationService.shared.selectableProfiles
+        var seen = Set<UUID>()
+        var out: [TranslationProviderProfile] = []
+        for id in compareProfileIDs where !seen.contains(id) {
+            if let p = enabled.first(where: { $0.id == id }) {
+                seen.insert(id)
+                out.append(p)
+                if out.count >= 3 { break }
+            }
+        }
+        return out
+    }
+
+    var isParallelMode: Bool { activeCompareProfiles.count >= 2 }
 
     /// 呈现轻量翻译浮窗：`initialText` 非空时立即自动翻译（划词翻译），为空时聚焦原文输入框（输入翻译）
     func present(
@@ -120,21 +146,27 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         anchorPoint: NSPoint? = nil
     ) {
         translationTask?.cancel()
+        dictionaryTask?.cancel()
         pendingAutoCloseWork?.cancel(); pendingAutoCloseWork = nil
+        speechPronouncer.stop()
         translationToken &+= 1
 
         let cfg = TranslationService.shared.settings
         selectedSourceLang = cfg.sourceLang
         selectedTargetLang = cfg.targetLang
         selectedEngineID = cfg.activeProfileID
+        compareProfileIDs = cfg.compareProfileIDs
         autoMergeLines = cfg.autoMergeLineBreaks
         isPinned = ResultWindowKind.textTranslate.isAlwaysOnTop
         self.sourceApp = sourceApp
         self.needsAccessibilityBanner = needsAccessibilityHint && (initialText == nil)
+        self.currentDictEntry = nil
 
         ensureWindowCreated()
         guard let win = window else { return }
+        if !win.isVisible { userManuallyResized = false }
 
+        rebuildResultCards()
         syncControlsFromState()
 
         let trimmed = initialText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -142,25 +174,23 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
             rawSourceBeforeMerge = trimmed
             let prepared = autoMergeLines ? TextTranslationPipeline.mergeLineBreaks(trimmed) : trimmed
             setSourceTextProgrammatically(prepared)
-            resultTextView.string = ""
-            resultBadgeLabel.stringValue = ""
-            topStatusLabel.stringValue = ""
         } else {
             rawSourceBeforeMerge = nil
             setSourceTextProgrammatically("")
-            resultTextView.string = ""
-            resultBadgeLabel.stringValue = ""
-            topStatusLabel.stringValue = ""
         }
+        resetResultCardsText(placeholder: "")
+        dictionaryCard.isHidden = true
 
-        updateSourceMetaAndPlaceholder()
+        updateSourceMetaAndPlaceholder(autoResize: false)
         updatePasteBackButtonVisibility()
-        relayoutContent()
 
         if !win.isVisible {
             let frame = resolveInitialFrame(near: anchorPoint ?? NSEvent.mouseLocation, minSize: win.minSize)
+            isProgrammaticResize = true
             win.setFrame(frame, display: true)
+            isProgrammaticResize = false
         }
+        relayoutContent(autoAdjustHeight: !userManuallyResized)
         applyWindowLevelAndPin()
         applyWindowTheme(dark: ResultWindowChrome.prefersDarkAppearance)
 
@@ -199,7 +229,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         panel.standardWindowButton(.zoomButton)?.isHidden = true
         panel.delegate = self
         panel.onEscape = { [weak self] in self?.closeWindow() }
-        panel.onQuickCopy = { [weak self] in self?.copyTranslation(closeAfterIfUnpinned: false) }
+        panel.onQuickCopy = { [weak self] in self?.copyActiveResult(closeAfterIfUnpinned: false) }
         panel.onPasteBack = { [weak self] in self?.performPasteBack() }
         panel.onFontZoom = { [weak self] step in self?.adjustFontSize(step) }
 
@@ -208,11 +238,16 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         panel.contentView = root
         self.window = panel
 
+        speechPronouncer.onStateChanged = { [weak self] activeOwner in
+            self?.syncSpeakingIndicators(activeOwnerID: activeOwner)
+        }
+
         buildSubtree(in: root)
+        rebuildResultCards()
         applyFontSize(editorFontSize)
         applyWindowTheme(dark: ResultWindowChrome.prefersDarkAppearance)
         syncControlsFromState()
-        relayoutContent()
+        relayoutContent(autoAdjustHeight: false)
 
         appearanceObserver = NotificationCenter.default.addObserver(forName: .msnipAppearanceDidChange, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in self?.applyWindowTheme(dark: ResultWindowChrome.prefersDarkAppearance) }
@@ -227,13 +262,21 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
 
     // MARK: - NSWindowDelegate
 
+    func windowWillStartLiveResize(_ notification: Notification) {
+        if !isProgrammaticResize { userManuallyResized = true }
+    }
+
     func windowDidResize(_ notification: Notification) {
-        relayoutContent()
-        if let f = window?.frame { ResultWindowKind.textTranslate.saveFrame(f) }
+        relayoutContent(autoAdjustHeight: false)
+        if !isProgrammaticResize, let f = window?.frame {
+            ResultWindowKind.textTranslate.saveFrame(f)
+        }
     }
 
     func windowDidMove(_ notification: Notification) {
-        if let f = window?.frame { ResultWindowKind.textTranslate.saveFrame(f) }
+        if !isProgrammaticResize, let f = window?.frame {
+            ResultWindowKind.textTranslate.saveFrame(f)
+        }
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
@@ -260,11 +303,18 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
 
     func windowWillClose(_ notification: Notification) {
         FloatingTooltipHUD.hideAll()
+        speechPronouncer.stopAndRelease()
         translationTask?.cancel(); translationTask = nil
+        dictionaryTask?.cancel(); dictionaryTask = nil
         pendingAutoCloseWork?.cancel(); pendingAutoCloseWork = nil
+        copyFeedbackWork?.cancel(); copyFeedbackWork = nil
         LanguagePickerPopover.shared.closeIfShown()
-        if let f = window?.frame { ResultWindowKind.textTranslate.saveFrame(f) }
+        if let f = window?.frame, userManuallyResized || isPinned {
+            ResultWindowKind.textTranslate.saveFrame(f)
+        }
         sourceApp = nil
+        currentDictEntry = nil
+        resultCards.removeAll()
         if let obs = appearanceObserver {
             NotificationCenter.default.removeObserver(obs)
             appearanceObserver = nil
@@ -281,9 +331,8 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         rawSourceBeforeMerge = nil
         if needsAccessibilityBanner && !sourceTextView.string.isEmpty {
             needsAccessibilityBanner = false
-            relayoutContent()
         }
-        updateSourceMetaAndPlaceholder()
+        updateSourceMetaAndPlaceholder(autoResize: true)
     }
 
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -303,283 +352,15 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         return false
     }
 
-    // MARK: - Actions & Translation
+    // MARK: - Window Framing Helpers
 
-    func syncControlsFromState() {
-        sourceLangPill.customDisplayTitle = selectedSourceLang.shortDisplayName
-        targetLangPill.customDisplayTitle = selectedTargetLang.shortDisplayName
-        mergeLinesBtn.isToggledOn = autoMergeLines
-
-        let enabled = TranslationService.shared.selectableProfiles
-        enginePill.items = enabled.map(\.displayName)
-        if let id = selectedEngineID, let idx = enabled.firstIndex(where: { $0.id == id }) {
-            enginePill.selectedIndex = idx
-        } else {
-            enginePill.selectedIndex = 0
-        }
-        syncPinButton()
-    }
-
-    private func syncPinButton() {
-        pinBtn.isToggledOn = isPinned
-        pinBtn.symbolName = isPinned ? "pin.fill" : "pin"
-        pinBtn.toolTip = isPinned
-            ? L("当前已固定置顶（点击取消固定，失焦后自动收起）")
-            : L("固定在屏幕上（当前失焦自动收起，点击钉住保持显示）")
-    }
-
-    private func applyWindowLevelAndPin() {
+    func applyWindowLevelAndPin() {
         guard let win = window else { return }
         ResultWindowChrome.applyWindowLevel(to: win, alwaysOnTop: true)
         syncPinButton()
     }
 
-    func togglePin() {
-        isPinned.toggle()
-        ResultWindowKind.textTranslate.isAlwaysOnTop = isPinned
-        syncPinButton()
-    }
-
-    func toggleMergeLineBreaks() {
-        autoMergeLines.toggle()
-        mergeLinesBtn.isToggledOn = autoMergeLines
-        TranslationService.shared.updateSettings { $0.autoMergeLineBreaks = autoMergeLines }
-
-        let current = sourceTextView.string
-        guard !current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        if autoMergeLines {
-            if rawSourceBeforeMerge == nil { rawSourceBeforeMerge = current }
-            setSourceTextProgrammatically(TextTranslationPipeline.mergeLineBreaks(current))
-        } else if let original = rawSourceBeforeMerge {
-            setSourceTextProgrammatically(original)
-        }
-        updateSourceMetaAndPlaceholder()
-        triggerTranslation()
-    }
-
-    func applySplitCodeIdentifiers() {
-        let current = sourceTextView.string
-        guard !current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let split = TextTranslationPipeline.splitCodeIdentifiers(current)
-        guard split != current else { return }
-        rawSourceBeforeMerge = nil
-        setSourceTextProgrammatically(split)
-        updateSourceMetaAndPlaceholder()
-        triggerTranslation()
-    }
-
-    func swapLanguages() {
-        let sample = sourceTextView.string
-        guard let swapped = TranslationLanguageSwap.swap(source: selectedSourceLang, target: selectedTargetLang, sampleText: sample) else {
-            topStatusLabel.stringValue = L("自定义目标风格不支持直接互换")
-            topStatusLabel.textColor = MSnipUITheme.warning
-            relayoutContent()
-            return
-        }
-        selectedSourceLang = swapped.source
-        selectedTargetLang = swapped.target
-        sourceLangPill.customDisplayTitle = swapped.source.shortDisplayName
-        targetLangPill.customDisplayTitle = swapped.target.shortDisplayName
-        TranslationService.shared.updateSettings {
-            $0.sourceLang = swapped.source
-            $0.targetLang = swapped.target
-        }
-        let existingResult = resultTextView.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !existingResult.isEmpty, resultBadgeLabel.stringValue.hasPrefix("✓") {
-            rawSourceBeforeMerge = nil
-            setSourceTextProgrammatically(existingResult)
-            updateSourceMetaAndPlaceholder()
-        }
-        triggerTranslationIfNonEmpty()
-    }
-
-    func clearInput() {
-        translationTask?.cancel()
-        translationToken &+= 1
-        rawSourceBeforeMerge = nil
-        setSourceTextProgrammatically("")
-        resultTextView.string = ""
-        resultBadgeLabel.stringValue = ""
-        topStatusLabel.stringValue = ""
-        updateSourceMetaAndPlaceholder()
-        window?.makeFirstResponder(sourceTextView)
-    }
-
-    func triggerTranslationIfNonEmpty() {
-        guard !sourceTextView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        triggerTranslation()
-    }
-
-    func triggerTranslation() {
-        let source = sourceTextView.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !source.isEmpty else {
-            window?.makeFirstResponder(sourceTextView)
-            return
-        }
-        translationTask?.cancel()
-        translationToken &+= 1
-        let token = translationToken
-        resultTextView.string = L("正在翻译…")
-        resultBadgeLabel.stringValue = L("正在请求翻译…")
-        resultBadgeLabel.textColor = MSnipUITheme.accent
-        topStatusLabel.stringValue = ""
-        relayoutContent()
-
-        let srcLang = selectedSourceLang
-        let dstLang = selectedTargetLang
-        let engID = selectedEngineID
-        let hostWin = self.window
-
-        translationTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            do {
-                let res = try await TranslationService.shared.translateDocument(
-                    text: source,
-                    sourceOverride: srcLang,
-                    targetOverride: dstLang,
-                    profileOverrideID: engID,
-                    hostWindow: hostWin,
-                    onStreamChunk: { [weak self] partial in
-                        guard let self, self.translationToken == token else { return }
-                        self.resultTextView.string = partial
-                    }
-                )
-                guard !Task.isCancelled, self.translationToken == token else { return }
-                self.resultTextView.string = res.translatedText
-                let fbNote = res.usedFallback ? L(" (备选)") : ""
-                self.resultBadgeLabel.stringValue = "✓ \(res.providerName)\(fbNote) · \(res.elapsedMs)ms"
-                self.resultBadgeLabel.textColor = MSnipUITheme.success
-                self.relayoutContent()
-                self.onRecordHistory?(TextTranslationHistoryItem(
-                    sourceText: source,
-                    translatedText: res.translatedText,
-                    sourceLang: srcLang,
-                    targetLang: dstLang,
-                    providerName: res.providerName
-                ))
-            } catch {
-                guard !Task.isCancelled, self.translationToken == token else { return }
-                self.resultTextView.string = L("翻译未完成：%@\n\n点击右上角设置图标可切换免费的 macOS 原生离线翻译或检查 API Key。", error.localizedDescription)
-                self.resultBadgeLabel.stringValue = L("翻译未完成")
-                self.resultBadgeLabel.textColor = MSnipUITheme.warning
-                self.relayoutContent()
-            }
-        }
-    }
-
-    func copyTranslation(closeAfterIfUnpinned: Bool) {
-        let text = resultTextView.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { NSSound.beep(); return }
-        ClipboardAndSave.copyText(text)
-        topStatusLabel.stringValue = L("✓ 已复制译文")
-        topStatusLabel.textColor = MSnipUITheme.success
-        relayoutContent()
-        if closeAfterIfUnpinned && !isPinned { closeWindow() }
-    }
-
-    func performPasteBack() {
-        let text = resultTextView.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { NSSound.beep(); return }
-        guard let target = sourceApp, !target.isTerminated else {
-            copyTranslation(closeAfterIfUnpinned: false)
-            return
-        }
-        guard AXIsProcessTrusted() else {
-            needsAccessibilityBanner = true
-            relayoutContent()
-            ToastHUD.show(message: L("请先授予「辅助功能」权限以支持一键回填"), actionTitle: L("前往授权 ›")) { [weak self] in
-                self?.onOpenAccessibilityGuide?()
-            }
-            return
-        }
-        let appToRestore = target
-        if !isPinned { closeWindow() }
-        _ = SelectionTextGrabber.pasteBack(text: text, to: appToRestore)
-    }
-
-    func showHistoryMenu() {
-        let items = historyItemsProvider?() ?? []
-        let menu = NSMenu()
-        if items.isEmpty {
-            let empty = NSMenuItem(title: L("暂无翻译记录"), action: nil, keyEquivalent: "")
-            empty.isEnabled = false
-            menu.addItem(empty)
-        } else {
-            for (idx, item) in items.prefix(15).enumerated() {
-                let mi = NSMenuItem(title: item.previewLine, action: #selector(pickHistoryItem(_:)), keyEquivalent: "")
-                mi.tag = idx
-                mi.target = self
-                menu.addItem(mi)
-            }
-            menu.addItem(.separator())
-            let clear = NSMenuItem(title: L("清空翻译历史"), action: #selector(clearHistoryMenu), keyEquivalent: "")
-            clear.target = self
-            menu.addItem(clear)
-        }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: historyBtn.bounds.height + 4), in: historyBtn)
-    }
-
-    @objc private func pickHistoryItem(_ sender: NSMenuItem) {
-        let items = historyItemsProvider?() ?? []
-        guard items.indices.contains(sender.tag) else { return }
-        let entry = items[sender.tag]
-        selectedSourceLang = entry.sourceLang
-        selectedTargetLang = entry.targetLang
-        sourceLangPill.customDisplayTitle = entry.sourceLang.shortDisplayName
-        targetLangPill.customDisplayTitle = entry.targetLang.shortDisplayName
-        rawSourceBeforeMerge = nil
-        setSourceTextProgrammatically(entry.sourceText)
-        resultTextView.string = entry.translatedText
-        resultBadgeLabel.stringValue = "✓ \(entry.providerName)"
-        resultBadgeLabel.textColor = MSnipUITheme.success
-        updateSourceMetaAndPlaceholder()
-        relayoutContent()
-    }
-
-    @objc private func clearHistoryMenu() {
-        onClearHistory?()
-    }
-
-    // MARK: - Helpers
-
-    func setSourceTextProgrammatically(_ text: String) {
-        isApplyingProgrammaticSourceEdit = true
-        sourceTextView.string = text
-        isApplyingProgrammaticSourceEdit = false
-    }
-
-    func updateSourceMetaAndPlaceholder() {
-        let count = sourceTextView.string.count
-        sourcePlaceholderLabel.isHidden = (count > 0)
-        sourceCountLabel.stringValue = count > 0 ? L("%@ 字", count) : ""
-        relayoutContent()
-    }
-
-    private func updatePasteBackButtonVisibility() {
-        let canPasteBack = (sourceApp != nil && !(sourceApp?.isTerminated ?? true))
-        pasteBackBtn.isHidden = !canPasteBack
-        if let appName = sourceApp?.localizedName, !appName.isEmpty {
-            pasteBackBtn.toolTip = L("将译文直接回填至「%@」的光标或选区处 (⌥↩)", appName)
-        }
-    }
-
-    private func adjustFontSize(_ step: Int) {
-        editorFontSize = (step == 0) ? 13.5 : min(22.0, max(11.0, editorFontSize + CGFloat(step) * 1.5))
-        applyFontSize(editorFontSize)
-        onFontSizeChanged?(editorFontSize)
-    }
-
-    private func applyFontSize(_ size: CGFloat) {
-        let font = NSFont.systemFont(ofSize: size)
-        sourceTextView?.font = font
-        resultTextView?.font = font
-        if let para = sourceTextView?.defaultParagraphStyle {
-            sourceTextView?.typingAttributes = [.font: font, .foregroundColor: ResultTheme.inkPrimary, .paragraphStyle: para]
-            resultTextView?.typingAttributes = [.font: font, .foregroundColor: ResultTheme.inkTrans, .paragraphStyle: para]
-        }
-    }
-
-    private func resolveInitialFrame(near point: NSPoint, minSize: NSSize) -> NSRect {
+    func resolveInitialFrame(near point: NSPoint, minSize: NSSize) -> NSRect {
         let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main ?? NSScreen.screens.first
         guard let screen else { return NSRect(x: 200, y: 200, width: 450, height: 326) }
         if isPinned {
@@ -590,7 +371,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         let vf = screen.visibleFrame
         let saved = ResultWindowKind.textTranslate.savedSize
         let w = min(max(minSize.width, saved?.width ?? 450), vf.width - 24)
-        let h = min(max(minSize.height, saved?.height ?? 326), vf.height - 24)
+        let h = min(max(minSize.height, 326), vf.height - 24)
         let rawX = point.x + 14
         let rawY = point.y - h - 14
         let x = min(max(vf.minX + 12, rawX), vf.maxX - w - 12)

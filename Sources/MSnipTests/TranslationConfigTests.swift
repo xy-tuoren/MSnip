@@ -305,4 +305,51 @@ func testTranslationConfigAndModels() {
     newFieldsCfg.save(to: tmpURL)
     let reloadedNewFields = TranslationSettingsConfig.load(from: tmpURL)
     check(reloadedNewFields.sourceLang == .ja && reloadedNewFields.autoMergeLineBreaks, "新增源语种与合并断行配置应完整往返持久化")
+
+    // 10) 第二期核心单测：任务模式提示词、系统词典查词判定与解析、按内容弹性高度规划、多引擎并行配置持久化
+    check(!TranslationTaskMode.translate.requiresLLM && TranslationTaskMode.polish.requiresLLM
+          && TranslationTaskMode.grammar.requiresLLM && TranslationTaskMode.explain.requiresLLM,
+          "润色 / 纠错 / 解释模式应标记为需要大模型服务，翻译模式支持全部引擎")
+    let polishPrompt = TranslationTaskMode.polish.llmPrompts(text: "We need fix bug fast.", source: .en, target: .en, customSystemPrompt: "")
+    check(polishPrompt.system.contains("editor") && polishPrompt.user.contains("Polish"), "润色模式应生成独立的编辑润色提示词")
+    let explainPrompt = TranslationTaskMode.explain.llmPrompts(text: "idempotent", source: .auto, target: .zhHans, customSystemPrompt: "")
+    check(explainPrompt.user.contains("Explain") && explainPrompt.user.contains("Simplified Chinese"), "解释模式应指定目标语种并清晰要求解释")
+
+    check(TextTranslationPipeline.isLikelyDictionaryQuery("serendipity")
+          && TextTranslationPipeline.isLikelyDictionaryQuery("machine learning")
+          && !TextTranslationPipeline.isLikelyDictionaryQuery("https://example.com")
+          && !TextTranslationPipeline.isLikelyDictionaryQuery("a\nb")
+          && !TextTranslationPipeline.isLikelyDictionaryQuery("let x = foo(1);"),
+          "系统词典查词判定应仅匹配 1–3 词自然短语并排除 URL、多行和代码语句")
+
+    let parsedPipe = TextTranslationPipeline.parseSystemDictionaryEntry("serendipity | ˌserənˈdipədē | noun happy chance.", fallbackQuery: "serendipity")
+    check(parsedPipe?.headword == "serendipity" && parsedPipe?.phonetic == "/ˌserənˈdipədē/" && parsedPipe?.definition == "noun happy chance.",
+          "应准确提取 Apple 词典竖线分隔的词头、音标与释义")
+    let parsedSlash = TextTranslationPipeline.parseSystemDictionaryEntry("apple /ˈæpl/ n. 苹果", fallbackQuery: "apple")
+    check(parsedSlash?.headword == "apple" && parsedSlash?.phonetic == "/ˈæpl/" && parsedSlash?.definition == "n. 苹果",
+          "应准确提取斜杠格式的音标与释义")
+
+    let compactPlan = TextTranslateAutoHeightPlan.compute(
+        chromeHeight: 96, sourceContentHeight: 24, dictionaryContentHeight: nil, resultContentHeights: [28]
+    )
+    let dictPlan = TextTranslateAutoHeightPlan.compute(
+        chromeHeight: 96, sourceContentHeight: 24, dictionaryContentHeight: 54, resultContentHeights: [28]
+    )
+    let paraPlan = TextTranslateAutoHeightPlan.compute(
+        chromeHeight: 96, sourceContentHeight: 130, dictionaryContentHeight: nil, resultContentHeights: [190]
+    )
+    let parallelPlan = TextTranslateAutoHeightPlan.compute(
+        chromeHeight: 96, sourceContentHeight: 60, dictionaryContentHeight: nil, resultContentHeights: [90, 110]
+    )
+    check(compactPlan.windowHeight == 326, "短词无词典时应保持最轻巧的 326pt 高度")
+    check(dictPlan.windowHeight > compactPlan.windowHeight && dictPlan.dictionaryCardHeight >= 84, "命中系统词典时窗口应自动顺滑增高并留足词典卡片高度")
+    check(paraPlan.windowHeight > compactPlan.windowHeight && paraPlan.windowHeight <= 580, "长段落应自动撑开窗口高度且不超过上限")
+    check(parallelPlan.perResultCardHeights.count == 2 && parallelPlan.windowHeight > compactPlan.windowHeight, "多引擎并行时应为每张卡片分配清晰高度并撑开结果区")
+
+    let pA = TranslationProviderProfile.makePreset(.appleNative)
+    let pB = TranslationProviderProfile.makePreset(.openAICompatible, llmPreset: .deepseek)
+    let parallelCfg = TranslationSettingsConfig(compareProfileIDs: [pA.id, pB.id, pA.id], profiles: [pA, pB])
+    parallelCfg.save(to: tmpURL)
+    let reloadedPar = TranslationSettingsConfig.load(from: tmpURL)
+    check(reloadedPar.resolvedCompareProfiles.map(\.id) == [pA.id, pB.id], "多引擎并行配置应自动去重并完整往返持久化")
 }

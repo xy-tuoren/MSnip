@@ -48,6 +48,81 @@ public enum TextTranslationPipeline {
         return sensitiveBundlePrefixes.contains { raw.hasPrefix($0) }
     }
 
+    /// 判定输入是否适合顺手查询 macOS 系统内建词典（单行、1–3 个词、含字母且非 URL/路径/代码表达式）
+    public static func isLikelyDictionaryQuery(_ raw: String) -> Bool {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty, s.count <= 40, !s.contains("\n"), !s.contains("\r") else { return false }
+        let lower = s.lowercased()
+        if lower.contains("://") || lower.hasPrefix("www.") || s.contains("@") || s.contains("/") || s.contains("\\") {
+            return false
+        }
+        let forbidden: Set<UnicodeScalar> = ["{", "}", "(", ")", "[", "]", ";", "=", "<", ">", "`", "\""]
+        var hasLetter = false
+        for sc in s.unicodeScalars {
+            if forbidden.contains(sc) { return false }
+            if CharacterSet.letters.contains(sc) { hasLetter = true }
+        }
+        guard hasLetter else { return false }
+        let words = s.split(whereSeparator: \.isWhitespace)
+        return (1...3).contains(words.count)
+    }
+
+    /// 解析 `DCSCopyTextDefinition` 返回的原始词典纯文本为结构化词头、音标与简洁释义
+    public static func parseSystemDictionaryEntry(_ raw: String, fallbackQuery: String) -> SystemDictionaryEntry? {
+        let cleaned = raw
+            .replacingOccurrences(of: "\u{200B}", with: "")
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return nil }
+
+        var headword = fallbackQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        var phonetic: String?
+        var body = cleaned
+
+        // 格式 1：Apple 牛津/美式词典常见 `word | ˈwərd | noun ...`
+        if let firstPipe = cleaned.firstIndex(of: "|") {
+            let afterFirst = cleaned.index(after: firstPipe)
+            if let secondPipe = cleaned[afterFirst...].firstIndex(of: "|") {
+                let hw = cleaned[..<firstPipe].trimmingCharacters(in: .whitespacesAndNewlines)
+                let ph = cleaned[afterFirst..<secondPipe].trimmingCharacters(in: .whitespacesAndNewlines)
+                let rest = cleaned[cleaned.index(after: secondPipe)...].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !hw.isEmpty, hw.count <= 48, !rest.isEmpty {
+                    headword = hw
+                    if !ph.isEmpty, ph.count <= 48 { phonetic = "/\(ph)/" }
+                    body = rest
+                }
+            }
+        } else if let slashStart = cleaned.firstIndex(of: "/") {
+            // 格式 2：斜杠音标 `word /wɜːd/ n. ...`
+            let prefix = cleaned[..<slashStart].trimmingCharacters(in: .whitespacesAndNewlines)
+            let afterStart = cleaned.index(after: slashStart)
+            if !prefix.isEmpty, prefix.count <= 48,
+               let slashEnd = cleaned[afterStart...].firstIndex(of: "/") {
+                let ph = cleaned[afterStart..<slashEnd].trimmingCharacters(in: .whitespacesAndNewlines)
+                let rest = cleaned[cleaned.index(after: slashEnd)...].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !ph.isEmpty, ph.count <= 48, !rest.isEmpty {
+                    headword = prefix
+                    phonetic = "/\(ph)/"
+                    body = rest
+                }
+            }
+        } else if body.lowercased().hasPrefix(headword.lowercased() + " ") {
+            let dropped = body.dropFirst(headword.count).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !dropped.isEmpty { body = dropped }
+        }
+
+        // 压缩连续多余空白并限制超长百科词条体积，保持浮窗卡片清爽可读
+        let compactBody = body
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+        guard !compactBody.isEmpty else { return nil }
+        let finalDef = compactBody.count > 680 ? (String(compactBody.prefix(679)) + "…") : compactBody
+        return SystemDictionaryEntry(headword: headword, phonetic: phonetic, definition: finalDef)
+    }
+
     private static func splitIdentifiersInLine(_ line: String) -> String {
         let scalars = Array(line.unicodeScalars)
         guard !scalars.isEmpty else { return "" }
@@ -150,5 +225,91 @@ public struct TextTranslationHistoryRing: Sendable {
 
     public mutating func clear() {
         items.removeAll()
+    }
+}
+
+/// 解析后的 macOS 系统内建词典条目（零依赖、零联网、毫秒响应）
+public struct SystemDictionaryEntry: Equatable, Sendable {
+    public let headword: String
+    public let phonetic: String?
+    public let definition: String
+
+    public init(headword: String, phonetic: String?, definition: String) {
+        self.headword = headword
+        self.phonetic = phonetic
+        self.definition = definition
+    }
+}
+
+/// 纯文本翻译浮窗按内容弹性计算高度结果（纯几何逻辑，100% 可单测）
+public struct TextTranslateAutoHeightPlan: Equatable, Sendable {
+    public let windowHeight: CGFloat
+    public let sourceCardHeight: CGFloat
+    public let dictionaryCardHeight: CGFloat
+    public let resultsAreaHeight: CGFloat
+    public let perResultCardHeights: [CGFloat]
+
+    public static func compute(
+        chromeHeight: CGFloat,
+        sourceContentHeight: CGFloat,
+        dictionaryContentHeight: CGFloat?,
+        resultContentHeights: [CGFloat],
+        cardHeaderHeight: CGFloat = 24,
+        cardGap: CGFloat = 7,
+        minWindowHeight: CGFloat = 326,
+        maxWindowHeight: CGFloat = 580
+    ) -> TextTranslateAutoHeightPlan {
+        let clampedMax = max(minWindowHeight, maxWindowHeight)
+        let cardVerticalChrome = cardHeaderHeight + 18 // header + scroll margins + text inset
+
+        // 1) 原文卡理想高度（短词轻巧 92pt，长段落顺滑撑开至 168pt）
+        let desiredSrc = min(168, max(92, ceil(sourceContentHeight) + cardVerticalChrome))
+
+        // 2) 可选词典卡高度（仅命中词典时占 84...126pt）
+        let desiredDict: CGFloat
+        if let dH = dictionaryContentHeight {
+            desiredDict = min(126, max(84, ceil(dH) + cardVerticalChrome))
+        } else {
+            desiredDict = 0
+        }
+
+        // 3) 译文卡片组：单引擎按内容弹性伸展，多引擎并行时每张卡分配清晰阅读高度并支持滚动
+        let count = max(1, resultContentHeights.count)
+        let isParallel = count > 1
+        let perCards: [CGFloat] = (0..<count).map { idx in
+            let textH = idx < resultContentHeights.count ? resultContentHeights[idx] : 40
+            let minH: CGFloat = isParallel ? 92 : 126
+            let maxH: CGFloat = isParallel ? 168 : 260
+            return min(maxH, max(minH, ceil(textH) + cardVerticalChrome))
+        }
+        let stackedResultsH = perCards.reduce(0, +) + CGFloat(max(0, count - 1)) * cardGap
+        let desiredResultsArea = min(isParallel ? 330 : 260, stackedResultsH)
+
+        let gapCount = 1 + (desiredDict > 0 ? 1 : 0)
+        let rawTotal = chromeHeight + desiredSrc + desiredDict + desiredResultsArea + CGFloat(gapCount) * cardGap
+        let finalWinH = min(clampedMax, max(minWindowHeight, round(rawTotal)))
+
+        // 按最终窗口高度分配剩余空间给译文区（避免底部留白或溢出）
+        let availBody = max(140, finalWinH - chromeHeight - CGFloat(gapCount) * cardGap)
+        let finalSrc: CGFloat
+        let finalDict: CGFloat
+        let finalRes: CGFloat
+        if desiredSrc + desiredDict + desiredResultsArea <= availBody {
+            finalSrc = desiredSrc
+            finalDict = desiredDict
+            finalRes = max(92, availBody - finalSrc - finalDict)
+        } else {
+            // 空间受限时优先保证词典与原文不挤压译文阅读区
+            finalDict = desiredDict > 0 ? min(desiredDict, 108) : 0
+            finalSrc = min(desiredSrc, max(82, round((availBody - finalDict) * 0.36)))
+            finalRes = max(92, availBody - finalSrc - finalDict)
+        }
+        return TextTranslateAutoHeightPlan(
+            windowHeight: finalWinH,
+            sourceCardHeight: finalSrc,
+            dictionaryCardHeight: finalDict,
+            resultsAreaHeight: finalRes,
+            perResultCardHeights: perCards
+        )
     }
 }

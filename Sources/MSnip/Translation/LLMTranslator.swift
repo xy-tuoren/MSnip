@@ -26,20 +26,18 @@ enum LLMTranslator {
         text: String,
         source: TranslationSourceLang = .auto,
         target: TranslationTargetLang,
+        mode: TranslationTaskMode = .translate,
         profile: TranslationProviderProfile,
         onChunk: (@Sendable (String) -> Void)? = nil
     ) async throws -> String {
-        let resolved = TranslationTargetLang.resolve(source: source, target: target, sampleText: text)
-        let targetName = resolved.concreteTarget.promptLanguageName
-        let sys = profile.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? defaultSystemInstruction
-            : profile.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        let userPrompt: String
-        if let sourceName = source.promptLanguageName {
-            userPrompt = "Translate the following \(sourceName) text into \(targetName):\n\n\(text)"
-        } else {
-            userPrompt = "Translate the following text into \(targetName):\n\n\(text)"
-        }
+        let prompts = mode.llmPrompts(
+            text: text,
+            source: source,
+            target: target,
+            customSystemPrompt: profile.systemPrompt
+        )
+        let sys = prompts.system
+        let userPrompt = prompts.user
 
         switch profile.kind {
         case .openAICompatible:

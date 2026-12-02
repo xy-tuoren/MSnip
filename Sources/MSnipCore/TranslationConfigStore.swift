@@ -168,6 +168,7 @@ public struct TranslationProviderProfile: Codable, Identifiable, Equatable, Send
 public struct TranslationSettingsConfig: Codable, Equatable, Sendable {
     public var activeProfileID: UUID?
     public var fallbackProfileID: UUID?
+    public var compareProfileIDs: [UUID]
     public var sourceLang: TranslationSourceLang
     public var targetLang: TranslationTargetLang
     public var autoCopyTranslation: Bool
@@ -178,6 +179,7 @@ public struct TranslationSettingsConfig: Codable, Equatable, Sendable {
     public init(
         activeProfileID: UUID? = nil,
         fallbackProfileID: UUID? = nil,
+        compareProfileIDs: [UUID] = [],
         sourceLang: TranslationSourceLang = .auto,
         targetLang: TranslationTargetLang = .autoZhEn,
         autoCopyTranslation: Bool = true,
@@ -188,6 +190,7 @@ public struct TranslationSettingsConfig: Codable, Equatable, Sendable {
         self.profiles = profiles
         self.activeProfileID = activeProfileID ?? profiles.first?.id
         self.fallbackProfileID = fallbackProfileID ?? profiles.first(where: { $0.kind == .appleNative })?.id
+        self.compareProfileIDs = compareProfileIDs
         self.sourceLang = sourceLang
         self.targetLang = targetLang
         self.autoCopyTranslation = autoCopyTranslation
@@ -204,11 +207,26 @@ public struct TranslationSettingsConfig: Codable, Equatable, Sendable {
         self.activeProfileID = (try? c.decodeIfPresent(UUID.self, forKey: .activeProfileID)) ?? list.first?.id
         self.fallbackProfileID = (try? c.decodeIfPresent(UUID.self, forKey: .fallbackProfileID))
             ?? list.first(where: { $0.kind == .appleNative })?.id
+        self.compareProfileIDs = (try? c.decodeIfPresent([UUID].self, forKey: .compareProfileIDs)) ?? []
         self.sourceLang = (try? c.decodeIfPresent(TranslationSourceLang.self, forKey: .sourceLang)) ?? .auto
         self.targetLang = (try? c.decodeIfPresent(TranslationTargetLang.self, forKey: .targetLang)) ?? .autoZhEn
         self.autoCopyTranslation = (try? c.decodeIfPresent(Bool.self, forKey: .autoCopyTranslation)) ?? true
         self.autoMergeLineBreaks = (try? c.decodeIfPresent(Bool.self, forKey: .autoMergeLineBreaks)) ?? false
         self.preferKeychainStorage = (try? c.decodeIfPresent(Bool.self, forKey: .preferKeychainStorage)) ?? false
+    }
+
+    /// 解析当前启用且参与多引擎并行对照的服务列表（最多 3 个，保持勾选顺序并自动去重）
+    public var resolvedCompareProfiles: [TranslationProviderProfile] {
+        var seen = Set<UUID>()
+        var out: [TranslationProviderProfile] = []
+        for id in compareProfileIDs where !seen.contains(id) {
+            if let hit = profiles.first(where: { $0.id == id && $0.isEnabled }) {
+                seen.insert(id)
+                out.append(hit)
+                if out.count >= 3 { break }
+            }
+        }
+        return out
     }
 
     public static func defaultStarterProfiles() -> [TranslationProviderProfile] {

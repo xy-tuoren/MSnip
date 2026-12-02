@@ -39,8 +39,24 @@ final class TranslationService {
         return true
     }
 
+    enum ServiceError: LocalizedError {
+        case llmRequiredForMode(TranslationTaskMode)
+
+        var errorDescription: String? {
+            switch self {
+            case .llmRequiredForMode(let mode):
+                return L("「%@」模式需要大模型服务，点击右上角设置添加大模型或切回「翻译」", mode.title)
+            }
+        }
+    }
+
     var selectableProfiles: [TranslationProviderProfile] {
         settings.profiles.filter { $0.isEnabled }
+    }
+
+    var firstReadyLLMProfile: TranslationProviderProfile? {
+        if let active = settings.resolvedActiveProfile, active.kind.isLLMProtocol { return active }
+        return settings.profiles.first { $0.isEnabled && $0.isConfiguredReady && $0.kind.isLLMProtocol }
     }
 
     /// 流式/整段文本翻译（供双栏对照窗与轻量文本翻译浮窗使用，主引擎报错时自动无缝切换备选引擎）
@@ -48,6 +64,7 @@ final class TranslationService {
         text: String,
         sourceOverride: TranslationSourceLang? = nil,
         targetOverride: TranslationTargetLang? = nil,
+        mode: TranslationTaskMode = .translate,
         profileOverrideID: UUID? = nil,
         hostWindow: NSWindow? = nil,
         onStreamChunk: (@MainActor @Sendable (String) -> Void)? = nil
@@ -59,7 +76,14 @@ final class TranslationService {
 
         let source = sourceOverride ?? settings.sourceLang
         let target = targetOverride ?? settings.targetLang
-        let primary = resolveProfile(preferredID: profileOverrideID)
+        var primary = resolveProfile(preferredID: profileOverrideID)
+        if mode.requiresLLM && !primary.kind.isLLMProtocol {
+            if let llm = firstReadyLLMProfile {
+                primary = llm
+            } else {
+                throw ServiceError.llmRequiredForMode(mode)
+            }
+        }
         let t0 = ProcessInfo.processInfo.systemUptime
 
         do {
@@ -67,6 +91,7 @@ final class TranslationService {
                 text: trimmed,
                 source: source,
                 target: target,
+                mode: mode,
                 profile: primary,
                 hostWindow: hostWindow,
                 onStreamChunk: onStreamChunk
@@ -78,12 +103,13 @@ final class TranslationService {
                 throw primaryError
             }
             MSnipLog.warning(.translation, "Translation provider kind=\(primary.kind.rawValue) failed", error: primaryError)
-            if let fb = resolveReadyFallback(excluding: primary.id) {
+            if let fb = resolveReadyFallback(excluding: primary.id), (!mode.requiresLLM || fb.kind.isLLMProtocol) {
                 do {
                     let out = try await runSingleDocument(
                         text: trimmed,
                         source: source,
                         target: target,
+                        mode: mode,
                         profile: fb,
                         hostWindow: hostWindow,
                         onStreamChunk: onStreamChunk
@@ -102,6 +128,39 @@ final class TranslationService {
             }
             throw primaryError
         }
+    }
+
+    /// 专供多引擎并行对照卡片调用：严格请求指定引擎本身、不做跨引擎回退，保留各引擎真实对比结果与耗时
+    func translateExplicitProfile(
+        text: String,
+        sourceOverride: TranslationSourceLang? = nil,
+        targetOverride: TranslationTargetLang? = nil,
+        mode: TranslationTaskMode = .translate,
+        profile: TranslationProviderProfile,
+        hostWindow: NSWindow? = nil,
+        onStreamChunk: (@MainActor @Sendable (String) -> Void)? = nil
+    ) async throws -> RunResult {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return RunResult(translatedText: "", providerName: profile.displayName, usedFallback: false, elapsedMs: 0)
+        }
+        if mode.requiresLLM && !profile.kind.isLLMProtocol {
+            throw ServiceError.llmRequiredForMode(mode)
+        }
+        let source = sourceOverride ?? settings.sourceLang
+        let target = targetOverride ?? settings.targetLang
+        let t0 = ProcessInfo.processInfo.systemUptime
+        let out = try await runSingleDocument(
+            text: trimmed,
+            source: source,
+            target: target,
+            mode: mode,
+            profile: profile,
+            hostWindow: hostWindow,
+            onStreamChunk: onStreamChunk
+        )
+        let ms = Int(((ProcessInfo.processInfo.systemUptime - t0) * 1000).rounded())
+        return RunResult(translatedText: out, providerName: profile.displayName, usedFallback: false, elapsedMs: ms)
     }
 
     /// 多行对齐批量翻译（供截图页内原位覆盖翻译 `OverlayInPlaceTranslate` 使用）
@@ -180,6 +239,7 @@ final class TranslationService {
         text: String,
         source: TranslationSourceLang,
         target: TranslationTargetLang,
+        mode: TranslationTaskMode = .translate,
         profile: TranslationProviderProfile,
         hostWindow: NSWindow?,
         onStreamChunk: (@MainActor @Sendable (String) -> Void)?
@@ -202,6 +262,7 @@ final class TranslationService {
                 text: text,
                 source: source,
                 target: target,
+                mode: mode,
                 profile: profile,
                 onChunk: onStreamChunk.map { cb in
                     { @Sendable chunk in Task { @MainActor in cb(chunk) } }

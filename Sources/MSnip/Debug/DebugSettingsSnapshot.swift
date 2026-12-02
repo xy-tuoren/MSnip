@@ -69,6 +69,9 @@ enum DebugSettingsSnapshot {
                 writePNG(root, named: "\(suffix)-text-translate-light", to: outDir, background: ResultTheme.canvasBg)
                 textTrans.applyWindowTheme(dark: true)
                 writePNG(root, named: "\(suffix)-text-translate-dark", to: outDir, background: ResultTheme.canvasBg)
+                textTrans.debugPrepareParallelForAudit()
+                textTrans.applyWindowTheme(dark: true)
+                writePNG(root, named: "\(suffix)-text-translate-parallel-dark", to: outDir, background: ResultTheme.canvasBg)
             }
             textTrans.windowWillClose(Notification(name: NSWindow.willCloseNotification))
         }

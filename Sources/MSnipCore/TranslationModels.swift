@@ -287,6 +287,78 @@ public enum TranslationLanguageSwap {
     }
 }
 
+/// 文本翻译浮窗内置快捷任务模式（翻译支持全引擎；润色 / 纠错 / 解释由大模型引擎执行）
+public enum TranslationTaskMode: String, CaseIterable, Codable, Sendable {
+    case translate = "translate"
+    case polish    = "polish"
+    case grammar   = "grammar"
+    case explain   = "explain"
+
+    public var title: String {
+        switch self {
+        case .translate: return L("翻译")
+        case .polish:    return L("润色")
+        case .grammar:   return L("纠错")
+        case .explain:   return L("解释")
+        }
+    }
+
+    public var toolTip: String {
+        switch self {
+        case .translate: return L("精准翻译模式（支持离线、云翻译与大模型）")
+        case .polish:    return L("地道润色改写模式（需大模型服务）")
+        case .grammar:   return L("语法与拼写纠错模式（需大模型服务）")
+        case .explain:   return L("术语、长难句或代码解释模式（需大模型服务）")
+        }
+    }
+
+    public var requiresLLM: Bool { self != .translate }
+
+    /// 构建发给大模型的 system + user 提示词（纯逻辑，不包 L()）
+    public func llmPrompts(
+        text: String,
+        source: TranslationSourceLang,
+        target: TranslationTargetLang,
+        customSystemPrompt: String
+    ) -> (system: String, user: String) {
+        let resolved = TranslationTargetLang.resolve(source: source, target: target, sampleText: text)
+        let targetName = resolved.concreteTarget.promptLanguageName
+        switch self {
+        case .translate:
+            let defaultSys = """
+            You are a professional, accurate UI & document translator. Translate the user's text faithfully and naturally into the requested target language. Output ONLY the translated text itself without explanations, quotes, or markdown code fences. Preserve technical identifiers, code symbols, URLs, and line breaks.
+            """
+            let trimmedCustom = customSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            let sys = trimmedCustom.isEmpty ? defaultSys : trimmedCustom
+            let user = source.promptLanguageName.map {
+                "Translate the following \($0) text into \(targetName):\n\n\(text)"
+            } ?? "Translate the following text into \(targetName):\n\n\(text)"
+            return (sys, user)
+
+        case .polish:
+            let sys = """
+            You are an expert bilingual editor. Rewrite and polish the user's text so it sounds natural, clear, and idiomatic while preserving its exact meaning and tone. Output ONLY the polished text without extra commentary or markdown code fences.
+            """
+            let langDirective = (target == .autoZhEn)
+                ? "Keep the same language as the original text."
+                : "Write the polished version in \(targetName)."
+            return (sys, "Polish the following text. \(langDirective)\n\n\(text)")
+
+        case .grammar:
+            let sys = """
+            You are a precise language proofreader. First output the corrected text cleanly. Then, if there were notable grammar, spelling, or phrasing issues, add a brief bulleted summary of key fixes in \(targetName). Keep it concise and skip markdown code fences.
+            """
+            return (sys, "Check and correct the grammar and spelling of the following text:\n\n\(text)")
+
+        case .explain:
+            let sys = """
+            You are a concise technical and linguistic explainer. Clearly explain the meaning, usage, or logic of the user's word, phrase, sentence, or code snippet in \(targetName). Be direct, well-structured, and concise without markdown code fences.
+            """
+            return (sys, "Explain the following in \(targetName):\n\n\(text)")
+        }
+    }
+}
+
 /// 支持的 10 大类翻译协议族（完整涵盖 CC Switch 常见 4 大 LLM 接口格式 + 系统离线 + 主流云翻译）
 public enum TranslationProviderKind: String, CaseIterable, Codable, Sendable {
     case appleNative = "apple_native"
