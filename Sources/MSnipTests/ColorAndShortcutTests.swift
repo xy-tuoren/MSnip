@@ -107,33 +107,40 @@ func testShortcutPresetsOverridesAndCanvasSwap() {
     check(defPreset.defaultCombo(for: .delayedCapture)?.displayString == "⌥W", "默认延时截图热键应为左手双键 ⌥W")
     check(defPreset.defaultCombo(for: .longShot)?.displayString == "⌥F", "默认长截图热键应为左手双键 ⌥F")
     check(HotKeyPreset.ctrl123.defaultCombo(for: .fullScreenCapture)?.displayString == "⌃3", "数字双键截取全屏预设应为 ⌃3")
-    check(HotKeyPreset.ctrl123.defaultCombo(for: .ocr)?.displayString == "⌃5", "数字双键识字预设应为 ⌃5")
-    check(HotKeyPreset.ctrl123.defaultCombo(for: .delayedCapture)?.displayString == "⌃7", "数字双键延时截图预设应为 ⌃7")
-    check(HotKeyPreset.ctrl123.defaultCombo(for: .longShot)?.displayString == "⌃8", "数字双键长截图预设应为 ⌃8")
+    check(HotKeyPreset.ctrl123.defaultCombo(for: .translate)?.displayString == "⌃5", "数字双键截图翻译预设应为 ⌃5")
+    check(HotKeyPreset.ctrl123.defaultCombo(for: .ocr)?.displayString == "⌃6", "数字双键识字预设应为 ⌃6")
+    check(HotKeyPreset.ctrl123.defaultCombo(for: .record)?.displayString == "⌃7", "数字双键录屏预设应为 ⌃7")
+    check(HotKeyPreset.ctrl123.defaultCombo(for: .delayedCapture)?.displayString == "⌃8", "数字双键延时截图预设应为 ⌃8")
+    check(HotKeyPreset.ctrl123.defaultCombo(for: .longShot)?.displayString == "⌃9", "数字双键长截图预设应为 ⌃9")
     check(HotKeyPreset.fnKeys.defaultCombo(for: .fullScreenCapture)?.displayString == "F3", "F 键截取全屏预设应为 F3")
-    check(HotKeyPreset.fnKeys.defaultCombo(for: .ocr)?.displayString == "F5", "F 键识字预设应为 F5")
-    check(HotKeyPreset.fnKeys.defaultCombo(for: .delayedCapture)?.displayString == "F7", "F 键延时截图预设应为 F7")
-    check(HotKeyPreset.fnKeys.defaultCombo(for: .longShot)?.displayString == "F8", "F 键长截图预设应为 F8")
+    check(HotKeyPreset.fnKeys.defaultCombo(for: .translate)?.displayString == "F5", "F 键截图翻译预设应为 F5")
+    check(HotKeyPreset.fnKeys.defaultCombo(for: .ocr)?.displayString == "F6", "F 键识字预设应为 F6")
+    check(HotKeyPreset.fnKeys.defaultCombo(for: .record)?.displayString == "F7", "F 键录屏预设应为 F7")
+    check(HotKeyPreset.fnKeys.defaultCombo(for: .delayedCapture)?.displayString == "F8", "F 键延时截图预设应为 F8")
+    check(HotKeyPreset.fnKeys.defaultCombo(for: .longShot)?.displayString == "F9", "F 键长截图预设应为 F9")
     check(HotKeyPreset.ctrlCmd.defaultCombo(for: .fullScreenCapture)?.displayString == "⌃⌘S", "经典三键截取全屏预设应为 ⌃⌘S")
     check(HotKeyPreset.ctrlCmd.defaultCombo(for: .ocr)?.displayString == "⌃⌘E", "经典三键识字预设应为 ⌃⌘E")
     check(HotKeyPreset.ctrlCmd.defaultCombo(for: .delayedCapture)?.displayString == "⌃⌘W", "经典三键延时截图预设应为 ⌃⌘W")
     check(HotKeyPreset.ctrlCmd.defaultCombo(for: .longShot)?.displayString == "⌃⌘G", "经典三键长截图预设应避开系统 ⌃⌘F，设为 ⌃⌘G")
-    check(GlobalHotKeyAction.allCases.firstIndex(of: .ocr) == 4 && GlobalHotKeyAction.allCases.firstIndex(of: .longShot) == 7, "全局热键顺序中快捷识字应排第 5 位、滚动长截图排第 8 位")
+    check(GlobalHotKeyAction.allCases.firstIndex(of: .textTranslate) == 3
+          && GlobalHotKeyAction.allCases.firstIndex(of: .ocr) == 5
+          && GlobalHotKeyAction.allCases.firstIndex(of: .longShot) == 8,
+          "全局热键顺序中文本翻译应排第 4 位、快捷识字第 6 位、滚动长截图第 9 位")
     for preset in HotKeyPreset.allCases {
         let bound = GlobalHotKeyAction.allCases.compactMap { preset.defaultCombo(for: $0) }
         check(Set(bound).count == bound.count, "预设 \(preset.rawValue) 内部默认热键不得重复")
     }
     check(GlobalHotKeyAction.allCases.contains(.delayedCapture) && GlobalHotKeyAction.allCases.contains(.fullScreenCapture) && GlobalHotKeyAction.allCases.contains(.textTranslate), "全局热键列表应包含延时截图、截取当前全屏与文本翻译")
-    // 升级时新增的「文本翻译」默认键若已被用户自定义给别的动作（F10 给公式识别），文本翻译设为未绑定，原快捷键不受影响
-    let f10 = HotKeyPreset.fnKeys.defaultCombo(for: .textTranslate)!
-    let clashed = HotKeyBindingOverride.disablingClashingNewDefaults([GlobalHotKeyAction.latex.rawValue: .custom(f10)], preset: .fnKeys, newActions: [.textTranslate])
-    check(clashed[GlobalHotKeyAction.textTranslate.rawValue] == .disabled && clashed[GlobalHotKeyAction.latex.rawValue] == .custom(f10), "新动作默认键与自定义快捷键冲突时设为未绑定")
+    // 升级时新增的「文本翻译」默认键若已被用户自定义给别的动作（F4 给公式识别），文本翻译设为未绑定，原快捷键不受影响
+    let f4 = HotKeyPreset.fnKeys.defaultCombo(for: .textTranslate)!
+    let clashed = HotKeyBindingOverride.disablingClashingNewDefaults([GlobalHotKeyAction.latex.rawValue: .custom(f4)], preset: .fnKeys, newActions: [.textTranslate])
+    check(clashed[GlobalHotKeyAction.textTranslate.rawValue] == .disabled && clashed[GlobalHotKeyAction.latex.rawValue] == .custom(f4), "新动作默认键与自定义快捷键冲突时设为未绑定")
     check(HotKeyBindingOverride.disablingClashingNewDefaults([:], preset: .fnKeys, newActions: [.textTranslate]).isEmpty, "没有冲突时新动作沿用预设默认键")
-    let chosen = HotKeyBindingOverride.disablingClashingNewDefaults([GlobalHotKeyAction.textTranslate.rawValue: .custom(f10), GlobalHotKeyAction.latex.rawValue: .custom(f10)], preset: .fnKeys, newActions: [.textTranslate])
-    check(chosen[GlobalHotKeyAction.textTranslate.rawValue] == .custom(f10), "用户自己为新动作选过的键不被改动")
+    let chosen = HotKeyBindingOverride.disablingClashingNewDefaults([GlobalHotKeyAction.textTranslate.rawValue: .custom(f4), GlobalHotKeyAction.latex.rawValue: .custom(f4)], preset: .fnKeys, newActions: [.textTranslate])
+    check(chosen[GlobalHotKeyAction.textTranslate.rawValue] == .custom(f4), "用户自己为新动作选过的键不被改动")
     check(HotKeyPreset.optASD.defaultCombo(for: .textTranslate)?.displayString == "⌥X"
-          && HotKeyPreset.ctrl123.defaultCombo(for: .textTranslate)?.displayString == "⌃0"
-          && HotKeyPreset.fnKeys.defaultCombo(for: .textTranslate)?.displayString == "F10"
+          && HotKeyPreset.ctrl123.defaultCombo(for: .textTranslate)?.displayString == "⌃4"
+          && HotKeyPreset.fnKeys.defaultCombo(for: .textTranslate)?.displayString == "F4"
           && HotKeyPreset.ctrlCmd.defaultCombo(for: .textTranslate)?.displayString == "⌃⌘X",
           "文本翻译全局热键在四套预设中应映射到无冲突默认组合键")
     check(MSnipLaunchCommand.parse(url: URL(string: "msnip://text-translate")!) == .textTranslate

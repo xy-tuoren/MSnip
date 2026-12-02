@@ -241,13 +241,13 @@ Four built-in global presets or custom bindings; Settings › Shortcuts can scan
 | **Capture area** | `⌥A` | `⌃1` | `F1` | `⌃⌘A` |
 | **Pin to desktop** | `⌥T` | `⌃2` | `F2` | `⌃⌘T` |
 | **Capture current screen** | `⌥S` | `⌃3` | `F3` | `⌃⌘S` |
-| **Translate screenshot** | `⌥D` | `⌃4` | `F4` | `⌃⌘D` |
-| **Extract text (OCR)** | `⌥E` | `⌃5` | `F5` | `⌃⌘E` |
-| **Text translation** | `⌥X` | `⌃0` | `F10` | `⌃⌘X` |
-| **Record area (GIF / MP4)** | `⌥R` | `⌃6` | `F6` | `⌃⌘R` |
-| **Delayed capture** | `⌥W` | `⌃7` | `F7` | `⌃⌘W` |
-| **Scrolling capture** | `⌥F` | `⌃8` | `F8` | `⌃⌘G` |
-| **Top Shelf** | `⌥Q` | `⌃9` | `F9` | `⌃⌘K` |
+| **Text translation** | `⌥X` | `⌃4` | `F4` | `⌃⌘X` |
+| **Translate screenshot** | `⌥D` | `⌃5` | `F5` | `⌃⌘D` |
+| **Extract text (OCR)** | `⌥E` | `⌃6` | `F6` | `⌃⌘E` |
+| **Record area (GIF / MP4)** | `⌥R` | `⌃7` | `F7` | `⌃⌘R` |
+| **Delayed capture** | `⌥W` | `⌃8` | `F8` | `⌃⌘W` |
+| **Scrolling capture** | `⌥F` | `⌃9` | `F9` | `⌃⌘G` |
+| **Top Shelf** | `⌥Q` | `⌃0` | `F10` | `⌃⌘K` |
 | Math recognition / show-hide pins / recapture last region | Assignable | Assignable | Assignable | Assignable |
 
 <details>

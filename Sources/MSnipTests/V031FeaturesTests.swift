@@ -190,8 +190,8 @@ func testV031Features() {
     let wheelClamp = ShelfTriggerGeometry.nextHorizontalScrollX(currentX: 580, maxX: 600, deltaX: 0, deltaY: -10, hasPreciseDeltas: false)
     check(wheelRight > 40 && wheelClamp == 600, "普通鼠标上下滚轮应平滑映射为横向滚动并精确钳位，实际: \(wheelRight), \(wheelClamp)")
     check(HotKeyPreset.optASD.defaultCombo(for: .toggleShelf)?.displayString == "⌥Q"
-          && HotKeyPreset.ctrl123.defaultCombo(for: .toggleShelf)?.displayString == "⌃9"
-          && HotKeyPreset.fnKeys.defaultCombo(for: .toggleShelf)?.displayString == "F9"
+          && HotKeyPreset.ctrl123.defaultCombo(for: .toggleShelf)?.displayString == "⌃0"
+          && HotKeyPreset.fnKeys.defaultCombo(for: .toggleShelf)?.displayString == "F10"
           && HotKeyPreset.ctrlCmd.defaultCombo(for: .toggleShelf)?.displayString == "⌃⌘K",
           "4 套快捷键预设应为顶部暂存架分配零冲突默认键位")
 
