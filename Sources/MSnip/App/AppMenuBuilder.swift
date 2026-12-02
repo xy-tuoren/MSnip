@@ -3,7 +3,7 @@ import CoreGraphics
 import Foundation
 import MSnipCore
 
-/// 极简极客顶部状态栏菜单（固定 6 项核心入口，权限缺失与贴图清理按需动态显隐）
+/// 菜单栏图标的下拉菜单：截图与录屏、识别与翻译、贴图与整理、设置四组；录屏进行中、有新版本、缺录屏权限时在最上方插入入口，贴图管理项按需显示
 extension AppController {
     private static let historyTimeFormatter: DateFormatter = {
         let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; return f
@@ -73,8 +73,13 @@ extension AppController {
         let warnSep = NSMenuItem.separator(); warnSep.isHidden = screenOK
         menu.addItem(warnSep); permWarnSepItem = warnSep
 
+        // 1) 截图与录屏
         addHotKeyItem(title: L("区域截图"), symbol: "viewfinder", action: #selector(startCapture), slot: .capture)
-        addHotKeyItem(title: L("重截上次选区"), symbol: "arrow.counterclockwise", action: #selector(repeatLastCapture(_:)), slot: .repeatCapture)
+        addHotKeyItem(
+            title: L("截取当前全屏"), symbol: "rectangle.dashed", action: #selector(captureCurrentFullScreen), slot: .fullScreenCapture,
+            toolTip: L("截取鼠标所在屏幕（当前默认：%@；按住 ⌥ 点击直接保存到默认目录）", config.fullScreenCaptureAction.title)
+        )
+        addHotKeyItem(title: L("滚动长截图"), symbol: "scissors", action: #selector(startQuickLongShot), slot: .longShot)
         let defaultSecs = DelayedCaptureSettings.clampedSeconds(config.delayedCaptureSeconds)
         let delayRoot = addItem(title: L("延时截图（%@ 秒）", defaultSecs), symbol: "timer")
         let delaySub = NSMenu(); delaySub.autoenablesItems = false
@@ -86,25 +91,26 @@ extension AppController {
         delaySub.addItem(.separator())
         addItem(to: delaySub, title: L("自定义秒数与快捷键…"), symbol: "slider.horizontal.3", action: #selector(openGeneralPreferences))
         delayRoot.submenu = delaySub
-        addHotKeyItem(
-            title: L("截取当前全屏"), symbol: "rectangle.dashed", action: #selector(captureCurrentFullScreen), slot: .fullScreenCapture,
-            toolTip: L("截取鼠标所在屏幕（当前默认：%@；按住 ⌥ 点击直接保存到默认目录）", config.fullScreenCaptureAction.title)
-        )
-        addHotKeyItem(title: L("桌面贴图"), symbol: "pin", action: #selector(handlePinHotKey), slot: .pin)
-        addHotKeyItem(title: L("快捷识字"), symbol: "text.viewfinder", action: #selector(startQuickOCR), slot: .ocr)
-        addHotKeyItem(title: L("公式识别 (LaTeX)"), symbol: "function", action: #selector(startQuickLatex(_:)), slot: .latex)
-        addHotKeyItem(title: L("截图翻译"), symbol: "character.bubble", action: #selector(startQuickTranslate), slot: .translate)
-        addHotKeyItem(title: L("文本翻译"), symbol: "text.bubble", action: #selector(startTextTranslate), slot: .textTranslate)
-        addHotKeyItem(title: L("滚动长截图"), symbol: "scissors", action: #selector(startQuickLongShot), slot: .longShot)
+        addHotKeyItem(title: L("重截上次选区"), symbol: "arrow.counterclockwise", action: #selector(repeatLastCapture(_:)), slot: .repeatCapture)
         addHotKeyItem(title: L("区域录屏"), symbol: "video", action: #selector(startQuickRecord), slot: .record)
 
         menu.addItem(.separator())
 
+        // 2) 识别与翻译（公式识别最不常用、默认无快捷键，放最后）
+        addHotKeyItem(title: L("快捷识字"), symbol: "text.viewfinder", action: #selector(startQuickOCR), slot: .ocr)
+        addHotKeyItem(title: L("截图翻译"), symbol: "character.bubble", action: #selector(startQuickTranslate), slot: .translate)
+        addHotKeyItem(title: L("文本翻译"), symbol: "text.bubble", action: #selector(startTextTranslate), slot: .textTranslate)
+        addHotKeyItem(title: L("公式识别（LaTeX）"), symbol: "function", action: #selector(startQuickLatex(_:)), slot: .latex)
+
+        menu.addItem(.separator())
+
+        // 3) 贴图与整理
+        addHotKeyItem(title: L("桌面贴图"), symbol: "pin", action: #selector(handlePinHotKey), slot: .pin)
         addHotKeyItem(title: L("顶部暂存架"), symbol: "tray.and.arrow.down", action: #selector(toggleTopShelf), slot: .toggleShelf)
         addItem(title: L("拼图与合并 PDF…"), symbol: "rectangle.split.2x2", action: #selector(openCollageStudioWindow))
 
         // 最近截图（按需懒加载缩略图子菜单，避免每次配置变更/开关贴图都重复解码全部历史缩略图）
-        let histTitle = historyRing.entries.isEmpty ? L("最近截图") : L("最近截图 (%@)", historyRing.entries.count)
+        let histTitle = historyRing.entries.isEmpty ? L("最近截图") : L("最近截图（%@）", historyRing.entries.count)
         let histRoot = addItem(title: histTitle, symbol: "clock")
         let lazyHistoryMenu = NSMenu(); lazyHistoryMenu.autoenablesItems = false; lazyHistoryMenu.delegate = self
         histRoot.submenu = lazyHistoryMenu
@@ -112,27 +118,25 @@ extension AppController {
 
         // 动态贴图管理项（仅在桌面存在贴图时出现）
         if pinManager.count > 0 {
-            let visTitle = pinManager.arePinsHidden ? L("恢复显示贴图 (%@)", pinManager.count) : L("暂藏全部贴图 (%@)", pinManager.count)
+            let visTitle = pinManager.arePinsHidden ? L("显示全部贴图（%@）", pinManager.count) : L("隐藏全部贴图（%@）", pinManager.count)
             addHotKeyItem(title: visTitle, symbol: pinManager.arePinsHidden ? "eye" : "eye.slash", action: #selector(togglePinsVisibility), slot: .togglePins)
         }
         if pinManager.clickThroughCount > 0 {
-            addItem(title: L("恢复穿透贴图 (%@)", pinManager.clickThroughCount), symbol: "hand.point.up.left", action: #selector(restoreClickThroughPins))
+            addItem(title: L("取消贴图穿透（%@）", pinManager.clickThroughCount), symbol: "hand.point.up.left", action: #selector(restoreClickThroughPins))
         }
         if pinManager.count > 0 {
-            addItem(title: L("关闭全部贴图 (%@)", pinManager.count), symbol: "xmark.circle", action: #selector(closeAllPins))
+            addItem(title: L("关闭全部贴图（%@）", pinManager.count), symbol: "xmark.circle", action: #selector(closeAllPins))
         }
 
         menu.addItem(.separator())
 
-        // 4) 极简设置窗（常规 / 翻译 API）
+        // 4) 设置
         addItem(title: L("设置…"), symbol: "slider.horizontal.3", action: #selector(openGeneralPreferences), key: ",", mods: [.command])
 
-        // 5) 开机自启
-        let loginItem = addItem(title: L("开机自启"), symbol: "bolt", action: #selector(toggleLaunchAtLogin))
+        let loginItem = addItem(title: L("开机自动启动"), symbol: "bolt", action: #selector(toggleLaunchAtLogin))
         loginItem.state = LaunchAtLoginManager.isEnabled ? .on : .off
         loginMenuItem = loginItem
 
-        // 6) 退出
         addItem(title: L("退出 MSnip"), symbol: "power", action: #selector(quitApp), key: "q")
 
         menu.delegate = self
@@ -172,7 +176,7 @@ extension AppController {
         }
 
         sub.addItem(.separator())
-        let openStudio = NSMenuItem(title: L("多图拼接 / 合并 PDF…"), action: #selector(openCollageStudioWindow), keyEquivalent: "")
+        let openStudio = NSMenuItem(title: L("拼图与合并 PDF…"), action: #selector(openCollageStudioWindow), keyEquivalent: "")
         openStudio.setVisibleImage(MSnipUITheme.menuSymbol("rectangle.split.2x2")); openStudio.target = self
         sub.addItem(openStudio)
         let openDir = NSMenuItem(title: L("打开最近截图目录…"), action: #selector(openHistoryDirectory), keyEquivalent: "")
@@ -199,7 +203,7 @@ extension AppController {
         axMenuItem?.isHidden = screenOK
         permWarnSepItem?.isHidden = screenOK
         loginMenuItem?.state = LaunchAtLoginManager.isEnabled ? .on : .off
-        historyRootItem?.title = historyRing.entries.isEmpty ? L("最近截图") : L("最近截图 (%@)", historyRing.entries.count)
+        historyRootItem?.title = historyRing.entries.isEmpty ? L("最近截图") : L("最近截图（%@）", historyRing.entries.count)
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
