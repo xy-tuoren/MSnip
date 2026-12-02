@@ -94,11 +94,13 @@ final class OCRResultController: NSObject, NSWindowDelegate, NSTextViewDelegate,
     var lastTranslatedSignature: String?
     var translationTask: Task<Void, Never>?; var visionOCRTask: Task<Void, Never>?
     nonisolated(unsafe) var ocrConfigObserver: NSObjectProtocol?; nonisolated(unsafe) var appearanceObserver: NSObjectProtocol?; var userEditedManually = false
+    nonisolated(unsafe) var activationObservers: [NSObjectProtocol] = []
     var editorFontSize: CGFloat = 13.5; var requestToken: UInt64 = 0; var translationToken: UInt64 = 0
 
     deinit {
         if let obs = ocrConfigObserver { NotificationCenter.default.removeObserver(obs) }
         if let obs = appearanceObserver { NotificationCenter.default.removeObserver(obs) }
+        activationObservers.forEach { NotificationCenter.default.removeObserver($0) }
     }
 
     func present(cgImage: CGImage, scaleFactor: CGFloat, screen: NSScreen, autoTranslate: Bool = false, seed: OCRDualPaneSeed? = nil) {
@@ -319,9 +321,7 @@ final class OCRResultController: NSObject, NSWindowDelegate, NSTextViewDelegate,
 
     func windowDidBecomeKey(_ notification: Notification) {
         ResultWindowChrome.alignTrafficLights(in: window, barHeight: 42)
-        if let win = window, ResultWindowKind.ocr.isAlwaysOnTop {
-            ResultWindowChrome.applyWindowLevel(to: win, alwaysOnTop: true)
-        }
+        if let win = window { ResultWindowChrome.applyWindowLevel(to: win, alwaysOnTop: ResultWindowKind.ocr.isAlwaysOnTop) }
     }
 
     func windowDidMove(_ notification: Notification) {
@@ -334,6 +334,7 @@ final class OCRResultController: NSObject, NSWindowDelegate, NSTextViewDelegate,
         translationTask?.cancel(); translationTask = nil; visionOCRTask?.cancel(); visionOCRTask = nil
         if let obs = ocrConfigObserver { NotificationCenter.default.removeObserver(obs); ocrConfigObserver = nil }
         if let obs = appearanceObserver { NotificationCenter.default.removeObserver(obs); appearanceObserver = nil }
+        activationObservers.forEach { NotificationCenter.default.removeObserver($0) }; activationObservers = []
         currentCGImage = nil; currentScreen = nil; currentOutput = nil; lastTranslatedSignature = nil
         liveImageView?.clearAll()
         textView?.string = ""; transTextView?.string = ""
@@ -376,6 +377,7 @@ extension OCRResultController {
         buildSubtree(in: root)
         self.window = win
         applyWindowTheme(dark: ResultWindowChrome.prefersDarkAppearance)
+        activationObservers = ResultWindowChrome.observeAppActivation(of: win, kind: .ocr)
         appearanceObserver = NotificationCenter.default.addObserver(forName: .msnipAppearanceDidChange, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in self?.applyWindowTheme(dark: ResultWindowChrome.prefersDarkAppearance) }
         }

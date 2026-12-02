@@ -102,16 +102,33 @@ enum ResultWindowChrome {
         window.contentView?.layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.canvasBg, dark: dark)
     }
 
+    /// 高于置顶贴图（.floating=3）与贴图操作/编辑条（.floating+1=4），低于系统模态弹窗（.modalPanel=8）与菜单栏（.mainMenu=24）
+    private static let abovePinsLevel = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 2)
+
+    /// 置顶：始终浮在最上层。常规层级：MSnip 在前台时仍高于贴图（自己的贴图不该挡住刚打开的双栏），
+    /// 切到别的 App 后回到普通层级，不压住其他 App。前后台切换由 `observeAppActivation` 重新套用
     @MainActor
     static func applyWindowLevel(to window: NSWindow, alwaysOnTop: Bool) {
         window.hidesOnDeactivate = false
         if alwaysOnTop {
-            // 高于置顶贴图（.floating=3）与贴图操作/编辑条（.floating+1=4），低于系统模态弹窗（.modalPanel=8）与菜单栏（.mainMenu=24）
-            window.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 2)
+            window.level = abovePinsLevel
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         } else {
-            window.level = .normal
+            window.level = NSApp.isActive ? abovePinsLevel : .normal
             window.collectionBehavior = [.moveToActiveSpace]
+        }
+    }
+
+    /// 常规层级的窗口跟着 App 前后台切换层级；返回的观察者在关窗时移除
+    @MainActor
+    static func observeAppActivation(of window: NSWindow, kind: ResultWindowKind) -> [NSObjectProtocol] {
+        [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak window] _ in
+                MainActor.assumeIsolated {
+                    guard let window, window.isVisible else { return }
+                    applyWindowLevel(to: window, alwaysOnTop: kind.isAlwaysOnTop)
+                }
+            }
         }
     }
 
@@ -121,7 +138,7 @@ enum ResultWindowChrome {
         button.symbolName = alwaysOnTop ? "pin.fill" : "pin"
         button.toolTip = alwaysOnTop
             ? L("当前已置顶浮于其他窗口上方（点击取消置顶）")
-            : L("置顶此窗口（当前为常规层级，点击恢复顶层悬浮）")
+            : L("置顶此窗口（当前为常规层级：使用 MSnip 时仍在贴图上方，切到其他应用后不再浮在上面；点击恢复始终置顶）")
     }
 
     @MainActor

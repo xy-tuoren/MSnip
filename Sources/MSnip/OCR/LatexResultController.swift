@@ -44,6 +44,7 @@ final class LatexResultController: NSObject, NSWindowDelegate, NSTextViewDelegat
     lazy var config = LatexRecognitionConfig.load()
     nonisolated(unsafe) var configObserver: NSObjectProtocol?
     nonisolated(unsafe) var appearanceObserver: NSObjectProtocol?
+    nonisolated(unsafe) var activationObservers: [NSObjectProtocol] = []
     var codeFontSize: CGFloat = 13.5
     var currentImage: CGImage?
     var currentScale: CGFloat = 2.0
@@ -54,6 +55,7 @@ final class LatexResultController: NSObject, NSWindowDelegate, NSTextViewDelegat
     deinit {
         if let obs = configObserver { NotificationCenter.default.removeObserver(obs) }
         if let obs = appearanceObserver { NotificationCenter.default.removeObserver(obs) }
+        activationObservers.forEach { NotificationCenter.default.removeObserver($0) }
     }
 
     func present(cgImage: CGImage, scaleFactor: CGFloat, screen: NSScreen) {
@@ -187,9 +189,7 @@ final class LatexResultController: NSObject, NSWindowDelegate, NSTextViewDelegat
 
     func windowDidBecomeKey(_ notification: Notification) {
         ResultWindowChrome.alignTrafficLights(in: window, barHeight: 42)
-        if let win = window, ResultWindowKind.latex.isAlwaysOnTop {
-            ResultWindowChrome.applyWindowLevel(to: win, alwaysOnTop: true)
-        }
+        if let win = window { ResultWindowChrome.applyWindowLevel(to: win, alwaysOnTop: ResultWindowKind.latex.isAlwaysOnTop) }
     }
 
     func windowDidMove(_ notification: Notification) {
@@ -204,6 +204,7 @@ final class LatexResultController: NSObject, NSWindowDelegate, NSTextViewDelegat
         renderDebounceWork = nil
         if let obs = configObserver { NotificationCenter.default.removeObserver(obs); configObserver = nil }
         if let obs = appearanceObserver { NotificationCenter.default.removeObserver(obs); appearanceObserver = nil }
+        activationObservers.forEach { NotificationCenter.default.removeObserver($0) }; activationObservers = []
         previewView?.teardown()
         previewView = nil
         imageView?.image = nil
@@ -271,6 +272,7 @@ extension LatexResultController {
                 self.syncFormatPills()
             }
         }
+        activationObservers = ResultWindowChrome.observeAppActivation(of: win, kind: .latex)
         appearanceObserver = NotificationCenter.default.addObserver(forName: .msnipAppearanceDidChange, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in self?.applyWindowTheme(dark: ResultWindowChrome.prefersDarkAppearance) }
         }

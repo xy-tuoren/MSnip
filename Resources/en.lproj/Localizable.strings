@@ -1070,7 +1070,7 @@
 
 /* OCR/ResultWindowChrome.swift */
 "当前已置顶浮于其他窗口上方（点击取消置顶）" = "Floating above other windows (click to stop)";
-"置顶此窗口（当前为常规层级，点击恢复顶层悬浮）" = "Keep this window on top (currently normal level)";
+"置顶此窗口（当前为常规层级：使用 MSnip 时仍在贴图上方，切到其他应用后不再浮在上面；点击恢复始终置顶）" = "Keep on top (now normal level: stays above pins while you use MSnip, but not above other apps; click to always keep on top)";
 "当前深色外观（点击切换为浅色瓷白外观）" = "Dark appearance (click for light)";
 "当前浅色外观（点击切换为深色极客外观）" = "Light appearance (click for dark)";
 
