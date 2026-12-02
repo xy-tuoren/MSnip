@@ -361,8 +361,15 @@ func testTranslationConfigAndModels() {
     let parallelPlan = TextTranslateAutoHeightPlan.compute(
         chromeHeight: 96, sourceContentHeight: 60, dictionaryContentHeight: nil, resultContentHeights: [90, 110]
     )
-    check(compactPlan.windowHeight == 326, "短词无词典时应保持最轻巧的 326pt 高度")
-    check(dictPlan.windowHeight > compactPlan.windowHeight && dictPlan.dictionaryCardHeight >= 84, "命中系统词典时窗口应自动顺滑增高并留足词典卡片高度")
+    check(compactPlan.windowHeight >= 240 && compactPlan.windowHeight < 270 && compactPlan.sourceCardHeight == 72,
+          "短词无词典时原文与译文卡都只占一行高，窗口收到约 255pt")
+    check(dictPlan.windowHeight > compactPlan.windowHeight && dictPlan.dictionaryCardHeight >= 66, "命中系统词典时窗口应自动顺滑增高并留足词典卡片高度")
+    let shortParallel = TextTranslateAutoHeightPlan.compute(
+        chromeHeight: 96, sourceContentHeight: 24, dictionaryContentHeight: 54, resultContentHeights: [24, 24, 24]
+    )
+    check(shortParallel.perResultCardHeights.allSatisfy { $0 <= 70 }
+          && shortParallel.resultsAreaHeight >= shortParallel.perResultCardHeights.reduce(0, +) + 14,
+          "三引擎都只有几个字时每张卡只占一行高，三张卡与词典一屏放下，不用滚动")
     check(paraPlan.windowHeight > compactPlan.windowHeight && paraPlan.windowHeight <= 580, "长段落应自动撑开窗口高度且不超过上限")
     check(parallelPlan.perResultCardHeights.count == 2 && parallelPlan.windowHeight > compactPlan.windowHeight, "多引擎并行时应为每张卡片分配清晰高度并撑开结果区")
 

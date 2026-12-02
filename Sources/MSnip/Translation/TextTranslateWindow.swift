@@ -113,6 +113,8 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
     var isProgrammaticResize = false
     var userManuallyResized = false
     var pendingAutoHeightAfterPopover = false
+    /// 多引擎译文区上次布局时是否超出一屏；从放得下变成放不下时闪一下滚动条
+    var resultsOverflowHinted = false
     var translationToken: UInt64 = 0
     var translationTask: Task<Void, Never>?
     var dictionaryTask: Task<Void, Never>?
@@ -233,7 +235,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
     func ensureWindowCreated() {
         if window != nil { return }
         let panel = TextTranslatePanel(
-            contentRect: NSRect(x: 0, y: 0, width: 450, height: 326),
+            contentRect: NSRect(x: 0, y: 0, width: 450, height: 260),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -242,7 +244,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.isMovableByWindowBackground = true
-        panel.minSize = NSSize(width: 410, height: 270)
+        panel.minSize = NSSize(width: 410, height: 230)
         panel.isReleasedWhenClosed = false
         panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
         panel.standardWindowButton(.zoomButton)?.isHidden = true
@@ -391,16 +393,16 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
 
     func resolveInitialFrame(near point: NSPoint, minSize: NSSize) -> NSRect {
         let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main ?? NSScreen.screens.first
-        guard let screen else { return NSRect(x: 200, y: 200, width: 450, height: 326) }
+        guard let screen else { return NSRect(x: 200, y: 200, width: 450, height: 260) }
         if isPinned {
             return ResultWindowKind.textTranslate.resolveInitialFrame(
-                defaultSize: NSSize(width: 450, height: 326), minSize: minSize, on: screen
+                defaultSize: NSSize(width: 450, height: 260), minSize: minSize, on: screen
             )
         }
         let vf = screen.visibleFrame
         let saved = ResultWindowKind.textTranslate.savedSize
         let w = min(max(minSize.width, saved?.width ?? 450), vf.width - 24)
-        let h = min(max(minSize.height, 326), vf.height - 24)
+        let h = min(max(minSize.height, 260), vf.height - 24)
         let rawX = point.x + 14
         let rawY = point.y - h - 14
         let x = min(max(vf.minX + 12, rawX), vf.maxX - w - 12)

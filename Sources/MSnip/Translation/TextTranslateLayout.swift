@@ -358,7 +358,7 @@ extension TextTranslateWindowController {
             resultContentHeights: resTextHeights,
             cardHeaderHeight: 24,
             cardGap: cardGap,
-            minWindowHeight: 326,
+            minWindowHeight: 240,
             maxWindowHeight: maxWinH
         )
 
@@ -440,13 +440,13 @@ extension TextTranslateWindowController {
         let dictH: CGFloat
         let resAreaH: CGFloat
         if !userManuallyResized {
-            srcH = min(plan.sourceCardHeight, max(76, netBodyH - (showDict ? 84 : 0) - 92))
-            dictH = showDict ? min(plan.dictionaryCardHeight, max(72, netBodyH - srcH - 92)) : 0
-            resAreaH = max(84, netBodyH - srcH - dictH)
+            srcH = min(plan.sourceCardHeight, max(72, netBodyH - (showDict ? 66 : 0) - 66))
+            dictH = showDict ? min(plan.dictionaryCardHeight, max(66, netBodyH - srcH - 66)) : 0
+            resAreaH = max(66, netBodyH - srcH - dictH)
         } else {
-            dictH = showDict ? min(112, max(76, round(netBodyH * 0.24))) : 0
-            srcH = max(76, round((netBodyH - dictH) * 0.38))
-            resAreaH = max(84, netBodyH - dictH - srcH)
+            dictH = showDict ? min(112, max(66, round(netBodyH * 0.24))) : 0
+            srcH = max(72, round((netBodyH - dictH) * 0.38))
+            resAreaH = max(66, netBodyH - dictH - srcH)
         }
 
         let cardHeaderH: CGFloat = 24
@@ -485,20 +485,29 @@ extension TextTranslateWindowController {
             cursorTop = dictionaryCard.frame.minY - cardGap
         }
 
-        // 5) 译文区：单引擎满铺无冗余滚动；多引擎垂直叠排支持顺滑滚动
-        resultsScrollView.frame = NSRect(x: pad, y: bodyBottomY, width: finalContentW, height: resAreaH)
+        // 5) 译文区：单引擎满铺无冗余滚动；多引擎垂直叠排。滚动视图向右伸进窗口右侧留白，
+        //    滚动条落在卡片外面，不压住卡片右上角的按钮，鼠标移过去时也有足够宽度可拖
+        let scrollerGutter = pad - 1
+        resultsScrollView.frame = NSRect(x: pad, y: bodyBottomY, width: finalContentW + scrollerGutter, height: resAreaH)
         if resultCards.count == 1, let single = resultCards.first {
             resultsScrollView.hasVerticalScroller = false
-            resultsDocView.frame = NSRect(x: 0, y: 0, width: finalContentW, height: resAreaH)
+            resultsDocView.frame = NSRect(x: 0, y: 0, width: finalContentW + scrollerGutter, height: resAreaH)
             single.frame = NSRect(x: 0, y: 0, width: finalContentW, height: resAreaH)
             single.layoutCard()
         } else {
             resultsScrollView.hasVerticalScroller = true
-            let cardHeights: [CGFloat] = resultCards.enumerated().map { idx, _ in
-                idx < plan.perResultCardHeights.count ? plan.perResultCardHeights[idx] : 112
+            var cardHeights: [CGFloat] = resultCards.enumerated().map { idx, _ in
+                idx < plan.perResultCardHeights.count ? plan.perResultCardHeights[idx] : 66
             }
-            let totalH = max(resAreaH, cardHeights.reduce(0, +) + CGFloat(max(0, resultCards.count - 1)) * cardGap)
-            resultsDocView.frame = NSRect(x: 0, y: 0, width: finalContentW, height: totalH)
+            let gaps = CGFloat(max(0, resultCards.count - 1)) * cardGap
+            let stackedH = cardHeights.reduce(0, +) + gaps
+            // 放得下时把多出的高度平分给各卡，底部不留一块空白
+            if stackedH < resAreaH, !cardHeights.isEmpty {
+                let extra = floor((resAreaH - stackedH) / CGFloat(cardHeights.count))
+                cardHeights = cardHeights.map { $0 + extra }
+            }
+            let totalH = max(resAreaH, cardHeights.reduce(0, +) + gaps)
+            resultsDocView.frame = NSRect(x: 0, y: 0, width: finalContentW + scrollerGutter, height: totalH)
             var y: CGFloat = 0
             for (idx, card) in resultCards.enumerated() {
                 let h = cardHeights[idx]
@@ -506,6 +515,10 @@ extension TextTranslateWindowController {
                 card.layoutCard()
                 y += h + cardGap
             }
+            // 刚出现超出一屏的内容时闪一下滚动条，提示下面还有引擎结果
+            let overflows = totalH > resAreaH + 1
+            if overflows && !resultsOverflowHinted { resultsScrollView.flashScrollers() }
+            resultsOverflowHinted = overflows
         }
 
         // 6) 紧凑底栏

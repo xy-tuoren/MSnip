@@ -256,29 +256,29 @@ public struct TextTranslateAutoHeightPlan: Equatable, Sendable {
         resultContentHeights: [CGFloat],
         cardHeaderHeight: CGFloat = 24,
         cardGap: CGFloat = 7,
-        minWindowHeight: CGFloat = 326,
+        minWindowHeight: CGFloat = 240,
         maxWindowHeight: CGFloat = 580
     ) -> TextTranslateAutoHeightPlan {
         let clampedMax = max(minWindowHeight, maxWindowHeight)
         let cardVerticalChrome = cardHeaderHeight + 18 // header + scroll margins + text inset
 
-        // 1) 原文卡理想高度（短词轻巧 92pt，长段落顺滑撑开至 168pt）
-        let desiredSrc = min(168, max(92, ceil(sourceContentHeight) + cardVerticalChrome))
+        // 1) 原文卡按内容定高：一行字约 66pt（留一点输入余量取 72），长段落撑开至 168pt 后在卡内滚动
+        let desiredSrc = min(168, max(72, ceil(sourceContentHeight) + cardVerticalChrome))
 
-        // 2) 可选词典卡高度（仅命中词典时占 84...126pt）
+        // 2) 可选词典卡高度（仅命中词典时按内容占 66...126pt）
         let desiredDict: CGFloat
         if let dH = dictionaryContentHeight {
-            desiredDict = min(126, max(84, ceil(dH) + cardVerticalChrome))
+            desiredDict = min(126, max(66, ceil(dH) + cardVerticalChrome))
         } else {
             desiredDict = 0
         }
 
-        // 3) 译文卡片组：单引擎按内容弹性伸展，多引擎并行时每张卡分配清晰阅读高度并支持滚动
+        // 3) 译文卡片组按内容定高：几个字只占一行高（约 66pt），多引擎并行时每张卡最高 168pt、超出在卡内滚动
         let count = max(1, resultContentHeights.count)
         let isParallel = count > 1
         let perCards: [CGFloat] = (0..<count).map { idx in
             let textH = idx < resultContentHeights.count ? resultContentHeights[idx] : 40
-            let minH: CGFloat = isParallel ? 92 : 126
+            let minH: CGFloat = isParallel ? 66 : 80
             let maxH: CGFloat = isParallel ? 168 : 260
             return min(maxH, max(minH, ceil(textH) + cardVerticalChrome))
         }
@@ -297,12 +297,12 @@ public struct TextTranslateAutoHeightPlan: Equatable, Sendable {
         if desiredSrc + desiredDict + desiredResultsArea <= availBody {
             finalSrc = desiredSrc
             finalDict = desiredDict
-            finalRes = max(92, availBody - finalSrc - finalDict)
+            finalRes = max(66, availBody - finalSrc - finalDict)
         } else {
             // 空间受限时优先保证词典与原文不挤压译文阅读区
             finalDict = desiredDict > 0 ? min(desiredDict, 108) : 0
-            finalSrc = min(desiredSrc, max(82, round((availBody - finalDict) * 0.36)))
-            finalRes = max(92, availBody - finalSrc - finalDict)
+            finalSrc = min(desiredSrc, max(72, round((availBody - finalDict) * 0.36)))
+            finalRes = max(66, availBody - finalSrc - finalDict)
         }
         return TextTranslateAutoHeightPlan(
             windowHeight: finalWinH,
