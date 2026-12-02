@@ -449,6 +449,8 @@
 "识字与翻译" = "OCR & Translate";
 "模型与服务" = "Services";
 "打开配置目录" = "Open Config Folder";
+"在浏览器打开 GitHub 项目主页" = "Open GitHub repository in browser";
+"GitHub 项目主页" = "GitHub Repository";
 "在 Finder 中打开 MSnip 配置文件夹（含 config.json 与 translation_providers.json）" = "Open MSnip's config folder in Finder (config.json and translation_providers.json)";
 "自动保存 · ⌘W 关闭" = "Saved automatically · ⌘W to close";
 "当前使用中" = "in use";

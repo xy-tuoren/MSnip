@@ -134,14 +134,14 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
     var testBtn: GeekButton!; var testStatusLabel: NSTextField!
     var activeTestTask: Task<Void, Never>?; var activeFetchModelsTask: Task<Void, Never>?
 
-    func show(tab: SettingsTab = .general) {
+    func show(tab: SettingsTab? = nil) {
         if window?.isVisible == true {
-            if activeTab != tab { switchTab(tab) }
+            if let tab, activeTab != tab { switchTab(tab) }
             NSApp.activate(ignoringOtherApps: true)
             window?.makeKeyAndOrderFront(nil)
             return
         }
-        prepareToShow(tab: tab)
+        prepareToShow(tab: tab ?? .general)
         NSApp.activate(ignoringOtherApps: true)
         if let win = window { MSnipUITheme.centerOnActiveScreen(win) }
         window?.makeKeyAndOrderFront(nil)
@@ -256,8 +256,18 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
         }
         bar.addSubview(tabSegment)
 
+        let githubBtn = GeekButton(title: "", style: .subtle)
+        githubBtn.frame = NSRect(x: W - 28 - 30, y: 14, width: 30, height: 30)
+        githubBtn.toolTip = L("在浏览器打开 GitHub 项目主页")
+        githubBtn.setAccessibilityLabel(L("GitHub 项目主页"))
+        githubBtn.customIconDrawer = { ctx, rect, tint in
+            GeekTheme.drawGitHubMark(in: rect, ctx: ctx, tint: tint)
+        }
+        githubBtn.onClick = { NSWorkspace.shared.open(UpdateCheck.repositoryPage) }
+        bar.addSubview(githubBtn)
+
         let themeBtn = GeekButton(title: L("明亮"), symbol: "sun.max", style: .subtle)
-        themeBtn.frame = NSRect(x: W - 28 - 76, y: 14, width: 76, height: 30)
+        themeBtn.frame = NSRect(x: githubBtn.frame.minX - 8 - 76, y: 14, width: 76, height: 30)
         themeBtn.onClick = { [weak self] in self?.toggleDarkLightQuick() }
         modeControls.themeToggleBtn = themeBtn
         bar.addSubview(themeBtn)

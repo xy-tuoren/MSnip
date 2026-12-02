@@ -407,7 +407,7 @@ extension AppController {
 
     @objc func openTranslationSettings() { translationSettings.show(tab: .translation) }
     @objc func openShortcutsSettings() { translationSettings.show(tab: .shortcuts) }
-    @objc func openGeneralPreferences() { translationSettings.show(tab: .general) }
+    @objc func openGeneralPreferences() { translationSettings.show(tab: nil) }
 
     func enqueueQuickSave(img: CGImage, scale: CGFloat, directoryPath: String? = nil,
                           completion: @escaping @MainActor @Sendable (URL?) -> Void) {

@@ -64,6 +64,7 @@ public struct ReleaseInfo: Equatable, Sendable {
 /// 检查更新与应用内自更新的纯校验逻辑（零网络与全局状态，100% 可单测）
 public enum UpdateCheck {
     public static let latestReleaseAPI = URL(string: "https://api.github.com/repos/xy-tuoren/MSnip/releases/latest")!
+    public static let repositoryPage = URL(string: "https://github.com/xy-tuoren/MSnip")!
     public static let releasesPage = URL(string: "https://github.com/xy-tuoren/MSnip/releases/latest")!
     public static let checkInterval: TimeInterval = 24 * 3600
 

@@ -155,6 +155,7 @@ final class GeekButton: NSView {
     var mono: Bool = false
     var contentAlignment: NSTextAlignment = .center { didSet { needsDisplay = true } }
     var isEnabled: Bool = true { didSet { needsDisplay = true } }
+    var customIconDrawer: ((CGContext, CGRect, NSColor) -> Void)? { didSet { needsDisplay = true } }
     var onClick: (() -> Void)?
     private var hovered = false { didSet { if oldValue != hovered { needsDisplay = true } } }
     override var isFlipped: Bool { true }
@@ -250,6 +251,12 @@ final class GeekButton: NSView {
                 ctx.addPath(p); ctx.fillPath()
             }
             fg = (hovered && isEnabled) ? GeekTheme.inkPrimary : GeekTheme.inkSecondary
+        }
+
+        if let drawer = customIconDrawer, title.isEmpty {
+            drawer(ctx, bounds.insetBy(dx: 7.5, dy: 7.5), fg.withAlphaComponent(alpha * 0.94))
+            ctx.restoreGState()
+            return
         }
 
         let font = titleFont
