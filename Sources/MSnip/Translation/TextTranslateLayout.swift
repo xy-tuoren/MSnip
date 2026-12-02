@@ -2,33 +2,35 @@ import AppKit
 import Foundation
 import MSnipCore
 
-/// 独立纯文本翻译浮窗的视图树构建、自适应排版与深浅外观同步扩展
+/// 独立纯文本翻译浮窗的紧凑视图树、12pt 统一对齐网格与深浅外观同步扩展
 @MainActor
 extension TextTranslateWindowController {
     func buildSubtree(in root: NSView) {
-        titleLabel = ResultWindowChrome.makeLabel(L("文本翻译"), size: 13.5, weight: .bold, color: ResultTheme.inkPrimary)
+        titleLabel = ResultWindowChrome.makeLabel(L("文本翻译"), size: 12.5, weight: .semibold, color: ResultTheme.inkPrimary)
         root.addSubview(titleLabel)
 
-        topStatusLabel = ResultWindowChrome.makeLabel("", size: 11.5, weight: .medium, color: MSnipUITheme.success)
+        topStatusLabel = ResultWindowChrome.makeLabel("", size: 11, weight: .medium, color: MSnipUITheme.success)
         topStatusLabel.lineBreakMode = .byTruncatingTail
         root.addSubview(topStatusLabel)
 
-        pinBtn = OCRPillButton(title: "", symbol: isPinned ? "pin.fill" : "pin")
+        pinBtn = OCRPillButton(title: "", symbol: isPinned ? "pin.fill" : "pin", height: 24)
         pinBtn.setAccessibilityLabel(L("固定窗口"))
         pinBtn.onClick = { [weak self] in self?.togglePin() }
         root.addSubview(pinBtn)
 
-        themeBtn = ResultWindowChrome.makeThemeButton { [weak self] dark in self?.applyWindowTheme(dark: dark) }
+        themeBtn = OCRPillButton(title: "", symbol: ResultWindowChrome.prefersDarkAppearance ? "sun.max" : "moon", height: 24)
+        ResultWindowChrome.syncThemeButton(themeBtn, dark: ResultWindowChrome.prefersDarkAppearance)
         themeBtn.setAccessibilityLabel(L("切换深浅外观"))
+        themeBtn.onClick = { AppAppearanceCoordinator.shared.toggleDarkLight() }
         root.addSubview(themeBtn)
 
-        historyBtn = OCRPillButton(title: "", symbol: "clock")
+        historyBtn = OCRPillButton(title: "", symbol: "clock", height: 24)
         historyBtn.toolTip = L("查看本次启动后的最近翻译记录")
         historyBtn.setAccessibilityLabel(L("翻译历史"))
         historyBtn.onClick = { [weak self] in self?.showHistoryMenu() }
         root.addSubview(historyBtn)
 
-        settingsBtn = OCRPillButton(title: "", symbol: "slider.horizontal.3")
+        settingsBtn = OCRPillButton(title: "", symbol: "slider.horizontal.3", height: 24)
         settingsBtn.toolTip = L("前往「设置 → 模型与服务」配置翻译引擎")
         settingsBtn.setAccessibilityLabel(L("翻译设置"))
         settingsBtn.onClick = { [weak self] in
@@ -37,16 +39,8 @@ extension TextTranslateWindowController {
         }
         root.addSubview(settingsBtn)
 
-        // 语种与引擎条
-        let strip = NSView()
-        strip.wantsLayer = true
-        strip.layer?.cornerRadius = 9
-        strip.layer?.cornerCurve = .continuous
-        strip.layer?.borderWidth = 1.0
-        root.addSubview(strip)
-        controlStrip = strip
-
-        sourceLangPill = LightDropdownPill(symbol: "text.bubble")
+        // 语种与引擎单行控制条（直接与 12pt 外框网格齐平，无多余嵌套盒）
+        sourceLangPill = LightDropdownPill()
         sourceLangPill.toolTip = L("选择源语种（默认自动检测；手动指定可避免短词误判）")
         sourceLangPill.setAccessibilityLabel(L("源语种"))
         sourceLangPill.onCustomClick = { [weak self] anchor in
@@ -61,15 +55,15 @@ extension TextTranslateWindowController {
                 self.triggerTranslationIfNonEmpty()
             }
         }
-        strip.addSubview(sourceLangPill)
+        root.addSubview(sourceLangPill)
 
-        swapLangBtn = OCRPillButton(title: "", symbol: "arrow.left.arrow.right")
+        swapLangBtn = OCRPillButton(title: "", symbol: "arrow.left.arrow.right", height: 26)
         swapLangBtn.toolTip = L("互换源语种与目标语种")
         swapLangBtn.setAccessibilityLabel(L("互换语种"))
         swapLangBtn.onClick = { [weak self] in self?.swapLanguages() }
-        strip.addSubview(swapLangBtn)
+        root.addSubview(swapLangBtn)
 
-        targetLangPill = LightDropdownPill(symbol: "globe")
+        targetLangPill = LightDropdownPill()
         targetLangPill.toolTip = L("选择目标语种或输入自定义风格")
         targetLangPill.setAccessibilityLabel(L("目标语种"))
         targetLangPill.onCustomClick = { [weak self] anchor in
@@ -84,9 +78,13 @@ extension TextTranslateWindowController {
                 self.triggerTranslationIfNonEmpty()
             }
         }
-        strip.addSubview(targetLangPill)
+        root.addSubview(targetLangPill)
 
-        enginePill = LightDropdownPill(symbol: "cpu")
+        controlDivider = NSView()
+        controlDivider.wantsLayer = true
+        root.addSubview(controlDivider)
+
+        enginePill = LightDropdownPill()
         enginePill.toolTip = L("切换当前翻译引擎")
         enginePill.setAccessibilityLabel(L("翻译引擎"))
         enginePill.onSelect = { [weak self] idx in
@@ -98,7 +96,7 @@ extension TextTranslateWindowController {
             TranslationService.shared.updateSettings { $0.activeProfileID = pid }
             self.triggerTranslationIfNonEmpty()
         }
-        strip.addSubview(enginePill)
+        root.addSubview(enginePill)
 
         // 辅助功能权限轻提醒栏
         axBanner = NSView()
@@ -106,10 +104,10 @@ extension TextTranslateWindowController {
         axBanner.layer?.cornerRadius = 8
         axBanner.layer?.cornerCurve = .continuous
         axBanner.isHidden = true
-        axBannerLabel = ResultWindowChrome.makeLabel(L("开启「辅助功能」后支持自动划词取词与一键回填"), size: 11.5, weight: .medium, color: ResultTheme.inkPrimary)
+        axBannerLabel = ResultWindowChrome.makeLabel(L("开启「辅助功能」后支持自动划词取词与一键回填"), size: 11, weight: .medium, color: ResultTheme.inkPrimary)
         axBannerLabel.lineBreakMode = .byTruncatingTail
         axBanner.addSubview(axBannerLabel)
-        axGrantBtn = OCRPillButton(title: L("前往授权 ›"))
+        axGrantBtn = OCRPillButton(title: L("前往授权 ›"), height: 22, fontSize: 11)
         axGrantBtn.onClick = { [weak self] in
             self?.isSuppressingAutoClose = true
             self?.onOpenAccessibilityGuide?()
@@ -117,31 +115,33 @@ extension TextTranslateWindowController {
         axBanner.addSubview(axGrantBtn)
         root.addSubview(axBanner)
 
-        // 原文卡片
-        sourceCard = ResultWindowChrome.makeCardContainer(cornerRadius: 10)
-        sourceHeaderLabel = ResultWindowChrome.makeLabel(L("原文"), size: 11.5, weight: .semibold, color: ResultTheme.inkSecondary)
+        // 原文卡片（内置 1px 分割线与严格 12pt 左文字基准线）
+        sourceCard = ResultWindowChrome.makeCardContainer(cornerRadius: 9)
+        sourceDivider = NSView(); sourceDivider.wantsLayer = true
+        sourceCard.addSubview(sourceDivider)
+        sourceHeaderLabel = ResultWindowChrome.makeLabel(L("原文"), size: 11, weight: .semibold, color: ResultTheme.inkSecondary)
         sourceCard.addSubview(sourceHeaderLabel)
-        sourceCountLabel = ResultWindowChrome.makeLabel("", size: 11, weight: .regular, color: ResultTheme.inkMuted)
+        sourceCountLabel = ResultWindowChrome.makeLabel("", size: 10.5, weight: .regular, color: ResultTheme.inkMuted)
         sourceCard.addSubview(sourceCountLabel)
 
-        mergeLinesBtn = OCRPillButton(title: L("合并断行"), symbol: "text.alignleft")
+        mergeLinesBtn = OCRPillButton(title: L("合并断行"), symbol: "text.alignleft", height: 20, fontSize: 11)
         mergeLinesBtn.toolTip = L("智能合并 PDF 与终端复制产生的硬换行")
         mergeLinesBtn.onClick = { [weak self] in self?.toggleMergeLineBreaks() }
         sourceCard.addSubview(mergeLinesBtn)
 
-        splitCodeBtn = OCRPillButton(title: "", symbol: "curlybraces")
+        splitCodeBtn = OCRPillButton(title: "", symbol: "curlybraces", height: 20)
         splitCodeBtn.toolTip = L("拆分驼峰与下划线标识符（便于查代码词义）")
         splitCodeBtn.setAccessibilityLabel(L("拆分代码标识符"))
         splitCodeBtn.onClick = { [weak self] in self?.applySplitCodeIdentifiers() }
         sourceCard.addSubview(splitCodeBtn)
 
-        clearBtn = OCRPillButton(title: "", symbol: "xmark.circle")
+        clearBtn = OCRPillButton(title: "", symbol: "xmark.circle", height: 20)
         clearBtn.toolTip = L("清空原文")
         clearBtn.setAccessibilityLabel(L("清空原文"))
         clearBtn.onClick = { [weak self] in self?.clearInput() }
         sourceCard.addSubview(clearBtn)
 
-        translateNowBtn = OCRPillButton(title: "", symbol: "arrow.clockwise")
+        translateNowBtn = OCRPillButton(title: "", symbol: "arrow.clockwise", height: 20)
         translateNowBtn.toolTip = L("立即翻译 (↩)")
         translateNowBtn.setAccessibilityLabel(L("立即翻译"))
         translateNowBtn.onClick = { [weak self] in self?.triggerTranslation() }
@@ -159,10 +159,12 @@ extension TextTranslateWindowController {
         root.addSubview(sourceCard)
 
         // 译文卡片
-        resultCard = ResultWindowChrome.makeCardContainer(cornerRadius: 10)
-        resultHeaderLabel = ResultWindowChrome.makeLabel(L("译文"), size: 11.5, weight: .semibold, color: ResultTheme.accent)
+        resultCard = ResultWindowChrome.makeCardContainer(cornerRadius: 9)
+        resultDivider = NSView(); resultDivider.wantsLayer = true
+        resultCard.addSubview(resultDivider)
+        resultHeaderLabel = ResultWindowChrome.makeLabel(L("译文"), size: 11, weight: .semibold, color: ResultTheme.accent)
         resultCard.addSubview(resultHeaderLabel)
-        resultBadgeLabel = ResultWindowChrome.makeLabel("", size: 11, weight: .medium, color: ResultTheme.inkMuted)
+        resultBadgeLabel = ResultWindowChrome.makeLabel("", size: 10.5, weight: .medium, color: ResultTheme.inkMuted)
         resultBadgeLabel.lineBreakMode = .byTruncatingTail
         resultCard.addSubview(resultBadgeLabel)
 
@@ -173,37 +175,39 @@ extension TextTranslateWindowController {
         root.addSubview(resultCard)
 
         // 底部动作条
-        hintLabel = ResultWindowChrome.makeLabel(L("↩ 翻译 · ⇧↩ 换行"), size: 11, weight: .regular, color: ResultTheme.inkMuted)
+        hintLabel = ResultWindowChrome.makeLabel(L("↩ 翻译 · ⇧↩ 换行"), size: 10.5, weight: .regular, color: ResultTheme.inkMuted)
         hintLabel.lineBreakMode = .byTruncatingTail
         root.addSubview(hintLabel)
 
-        pasteBackBtn = OCRPillButton(title: L("回填原处 (⌥↩)"), symbol: "return")
+        pasteBackBtn = OCRPillButton(title: L("回填 (⌥↩)"), symbol: "return", height: 26, fontSize: 11.5)
         pasteBackBtn.toolTip = L("将译文直接粘贴回呼出前的应用选区或光标处")
         pasteBackBtn.onClick = { [weak self] in self?.performPasteBack() }
         root.addSubview(pasteBackBtn)
 
-        copyBtn = OCRPillButton(title: L("复制译文 (⌘↩)"), symbol: "doc.on.doc", primary: true)
+        copyBtn = OCRPillButton(title: L("复制 (⌘↩)"), symbol: "doc.on.doc", primary: true, height: 26, fontSize: 11.5)
         copyBtn.onClick = { [weak self] in self?.copyTranslation(closeAfterIfUnpinned: false) }
         root.addSubview(copyBtn)
     }
 
     private func makeTextEditor(textColor: NSColor, editable: Bool) -> (NSScrollView, NSTextView) {
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 460, height: 120))
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 90))
         scroll.drawsBackground = false; scroll.borderType = .noBorder
         scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true; scroll.scrollerStyle = .overlay; scroll.horizontalScrollElasticity = .none
 
         let tv = NSTextView(frame: NSRect(origin: .zero, size: scroll.contentSize))
-        tv.minSize = NSSize(width: 0, height: 48)
+        tv.minSize = NSSize(width: 0, height: 40)
         tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         tv.isVerticallyResizable = true; tv.isHorizontallyResizable = false; tv.autoresizingMask = [.width]
         tv.textContainer?.widthTracksTextView = true; tv.drawsBackground = false
+        tv.textContainer?.lineFragmentPadding = 5
         tv.isEditable = editable; tv.isSelectable = true; tv.isRichText = false; tv.allowsUndo = editable
         tv.font = .systemFont(ofSize: editorFontSize)
         tv.textColor = textColor
         tv.insertionPointColor = ResultTheme.accent
-        tv.textContainerInset = NSSize(width: 10, height: 8)
-        let para = NSMutableParagraphStyle(); para.lineSpacing = 4.5
+        // scroll.x(4) + inset.width(3) + lineFragmentPadding(5) = 12pt，与卡片标题「原文 / 译文」严格同轴左对齐
+        tv.textContainerInset = NSSize(width: 3, height: 7)
+        let para = NSMutableParagraphStyle(); para.lineSpacing = 4.0
         tv.defaultParagraphStyle = para
         tv.typingAttributes = [.font: NSFont.systemFont(ofSize: editorFontSize), .foregroundColor: textColor, .paragraphStyle: para]
         scroll.documentView = tv
@@ -213,23 +217,24 @@ extension TextTranslateWindowController {
     func relayoutContent() {
         guard let root = window?.contentView else { return }
         let W = root.bounds.width, H = root.bounds.height
-        let pad: CGFloat = 14
-        let topH: CGFloat = 42, stripH: CGFloat = 34, botH: CGFloat = 46
-        ResultWindowChrome.alignTrafficLights(in: window, barHeight: topH)
+        let pad: CGFloat = 12
+        let contentW = W - pad * 2
+        let topH: CGFloat = 36, rowH: CGFloat = 26, botH: CGFloat = 38
+        ResultWindowChrome.alignTrafficLights(in: window, barHeight: topH, customX: [pad])
 
-        // 1) 顶栏（isFlipped == false 坐标系：y 从底往上）
-        let topBtnY = round(H - topH + (topH - 28) * 0.5)
+        // 1) 紧凑顶栏（isFlipped == false 坐标系：y 从底往上）
+        let topBtnY = round(H - topH + (topH - 24) * 0.5)
         var rightX = W - pad
         for btn in [pinBtn!, themeBtn!, historyBtn!, settingsBtn!] {
             let sz = btn.intrinsicContentSize
             rightX -= sz.width
             btn.frame = NSRect(x: rightX, y: topBtnY, width: sz.width, height: sz.height)
-            rightX -= 6
+            rightX -= 4
         }
         titleLabel.sizeToFit()
-        titleLabel.frame.origin = NSPoint(x: 42, y: round(H - topH + (topH - titleLabel.frame.height) * 0.5))
+        titleLabel.frame.origin = NSPoint(x: pad + 22, y: round(H - topH + (topH - titleLabel.frame.height) * 0.5))
         topStatusLabel.sizeToFit()
-        let badgeX = titleLabel.frame.maxX + 10
+        let badgeX = titleLabel.frame.maxX + 8
         let maxBadgeW = max(0, rightX - badgeX - 4)
         topStatusLabel.frame = NSRect(
             x: badgeX,
@@ -238,103 +243,106 @@ extension TextTranslateWindowController {
             height: topStatusLabel.frame.height
         )
 
-        // 2) 语种与引擎条
-        let stripY = H - topH - stripH - 2
-        let contentW = W - pad * 2
-        controlStrip.frame = NSRect(x: pad, y: stripY, width: contentW, height: stripH)
-        let innerW = contentW - 12
-        let swapW: CGFloat = 28, gap: CGFloat = 6
-        let pillsSpan = max(180, innerW - swapW - gap * 3)
+        // 2) 语种与引擎行（左右与卡片边界严丝合缝，中间以 1pt 细竖线分隔）
+        let rowY = H - topH - rowH - 2
+        let swapW: CGFloat = 26, smallGap: CGFloat = 4, divGap: CGFloat = 6, divW: CGFloat = 1
+        let pillsSpan = max(180, contentW - swapW - smallGap * 2 - divGap * 2 - divW)
         let srcW = round(pillsSpan * 0.25)
-        let dstW = round(pillsSpan * 0.29)
+        let dstW = round(pillsSpan * 0.27)
         let engW = pillsSpan - srcW - dstW
-        sourceLangPill.frame = NSRect(x: 6, y: 3, width: srcW, height: 28)
-        swapLangBtn.frame = NSRect(x: sourceLangPill.frame.maxX + gap, y: 3, width: swapW, height: 28)
-        targetLangPill.frame = NSRect(x: swapLangBtn.frame.maxX + gap, y: 3, width: dstW, height: 28)
-        enginePill.frame = NSRect(x: targetLangPill.frame.maxX + gap, y: 3, width: engW, height: 28)
+        sourceLangPill.frame = NSRect(x: pad, y: rowY, width: srcW, height: rowH)
+        swapLangBtn.frame = NSRect(x: sourceLangPill.frame.maxX + smallGap, y: rowY, width: swapW, height: rowH)
+        targetLangPill.frame = NSRect(x: swapLangBtn.frame.maxX + smallGap, y: rowY, width: dstW, height: rowH)
+        controlDivider.frame = NSRect(x: targetLangPill.frame.maxX + divGap, y: rowY + 5, width: divW, height: rowH - 10)
+        enginePill.frame = NSRect(x: controlDivider.frame.maxX + divGap, y: rowY, width: engW, height: rowH)
 
-        var availTopY = stripY - 8
+        var availTopY = rowY - 8
 
         // 3) 可选辅助功能提示条
         if needsAccessibilityBanner {
-            let bh: CGFloat = 34
+            let bh: CGFloat = 30
             axBanner.isHidden = false
             axBanner.frame = NSRect(x: pad, y: availTopY - bh, width: contentW, height: bh)
             let gsz = axGrantBtn.intrinsicContentSize
-            axGrantBtn.frame = NSRect(x: contentW - gsz.width - 5, y: 3, width: gsz.width, height: 28)
-            ResultWindowChrome.placeCenteredNonFlipped(axBannerLabel, x: 10, width: max(40, axGrantBtn.frame.minX - 18), centerY: bh * 0.5)
+            axGrantBtn.frame = NSRect(x: contentW - gsz.width - 5, y: round((bh - gsz.height) * 0.5), width: gsz.width, height: gsz.height)
+            ResultWindowChrome.placeCenteredNonFlipped(axBannerLabel, x: 12, width: max(40, axGrantBtn.frame.minX - 18), centerY: bh * 0.5)
             availTopY = axBanner.frame.minY - 8
         } else {
             axBanner.isHidden = true
         }
 
-        // 4) 原文卡片 + 译文卡片
+        // 4) 原文卡片 + 译文卡片（统一 12pt 内文字左基准线与 26pt 精致卡片头）
         let bodyBottomY = botH
-        let totalBodyH = max(160, availTopY - bodyBottomY)
-        let cardGap: CGFloat = 10
-        let srcH = max(96, round((totalBodyH - cardGap) * 0.41))
-        let resH = max(96, totalBodyH - cardGap - srcH)
+        let totalBodyH = max(140, availTopY - bodyBottomY)
+        let cardGap: CGFloat = 8
+        let srcH = max(84, round((totalBodyH - cardGap) * 0.40))
+        let resH = max(84, totalBodyH - cardGap - srcH)
+        let cardHeaderH: CGFloat = 26
 
         sourceCard.frame = NSRect(x: pad, y: availTopY - srcH, width: contentW, height: srcH)
-        let cardHeaderH: CGFloat = 32
         let hdrY = srcH - cardHeaderH
+        sourceDivider.frame = NSRect(x: 0, y: hdrY, width: contentW, height: 1)
         var sRightX = contentW - 6
+        let miniBtnY = round(hdrY + (cardHeaderH - 20) * 0.5)
         for btn in [translateNowBtn!, clearBtn!, splitCodeBtn!, mergeLinesBtn!] {
             let sz = btn.intrinsicContentSize
             sRightX -= sz.width
-            btn.frame = NSRect(x: sRightX, y: hdrY + 2, width: sz.width, height: 28)
-            sRightX -= 5
+            btn.frame = NSRect(x: sRightX, y: miniBtnY, width: sz.width, height: sz.height)
+            sRightX -= 4
         }
         sourceHeaderLabel.sizeToFit()
         ResultWindowChrome.placeCenteredNonFlipped(sourceHeaderLabel, x: 12, width: sourceHeaderLabel.frame.width + 2, centerY: hdrY + cardHeaderH * 0.5)
         sourceCountLabel.sizeToFit()
-        let cntX = sourceHeaderLabel.frame.maxX + 8
+        let cntX = sourceHeaderLabel.frame.maxX + 6
         ResultWindowChrome.placeCenteredNonFlipped(sourceCountLabel, x: cntX, width: max(0, min(sourceCountLabel.frame.width + 2, sRightX - cntX - 4)), centerY: hdrY + cardHeaderH * 0.5)
 
-        sourceScrollView.frame = NSRect(x: 4, y: 4, width: contentW - 8, height: max(44, hdrY - 6))
+        sourceScrollView.frame = NSRect(x: 4, y: 2, width: contentW - 8, height: max(36, hdrY - 3))
         sourceTextView.frame.size.width = sourceScrollView.contentSize.width
         sourcePlaceholderLabel.sizeToFit()
         sourcePlaceholderLabel.frame = NSRect(
-            x: 18,
-            y: max(8, sourceScrollView.frame.maxY - sourcePlaceholderLabel.frame.height - 9),
-            width: max(40, contentW - 36),
+            x: 12,
+            y: max(6, sourceScrollView.frame.maxY - sourcePlaceholderLabel.frame.height - 7),
+            width: max(40, contentW - 24),
             height: sourcePlaceholderLabel.frame.height
         )
 
         resultCard.frame = NSRect(x: pad, y: bodyBottomY, width: contentW, height: resH)
         let rHdrY = resH - cardHeaderH
+        resultDivider.frame = NSRect(x: 0, y: rHdrY, width: contentW, height: 1)
         resultHeaderLabel.sizeToFit()
         ResultWindowChrome.placeCenteredNonFlipped(resultHeaderLabel, x: 12, width: resultHeaderLabel.frame.width + 2, centerY: rHdrY + cardHeaderH * 0.5)
         resultBadgeLabel.sizeToFit()
-        let rbX = resultHeaderLabel.frame.maxX + 8
+        let rbX = resultHeaderLabel.frame.maxX + 6
         ResultWindowChrome.placeCenteredNonFlipped(resultBadgeLabel, x: rbX, width: max(0, contentW - rbX - 12), centerY: rHdrY + cardHeaderH * 0.5)
-        resultScrollView.frame = NSRect(x: 4, y: 4, width: contentW - 8, height: max(44, rHdrY - 6))
+        resultScrollView.frame = NSRect(x: 4, y: 2, width: contentW - 8, height: max(36, rHdrY - 3))
         resultTextView.frame.size.width = resultScrollView.contentSize.width
 
-        // 5) 底栏
-        let botBtnY = round((botH - 28) * 0.5)
+        // 5) 紧凑底栏
+        let botBtnY = round((botH - 26) * 0.5)
         let cpSz = copyBtn.intrinsicContentSize
-        copyBtn.frame = NSRect(x: W - pad - cpSz.width, y: botBtnY, width: cpSz.width, height: 28)
+        copyBtn.frame = NSRect(x: W - pad - cpSz.width, y: botBtnY, width: cpSz.width, height: 26)
         var leftEdgeX = copyBtn.frame.minX - 8
         if !pasteBackBtn.isHidden {
             let pbSz = pasteBackBtn.intrinsicContentSize
-            pasteBackBtn.frame = NSRect(x: copyBtn.frame.minX - pbSz.width - 8, y: botBtnY, width: pbSz.width, height: 28)
+            pasteBackBtn.frame = NSRect(x: copyBtn.frame.minX - pbSz.width - 6, y: botBtnY, width: pbSz.width, height: 26)
             leftEdgeX = pasteBackBtn.frame.minX - 8
         }
         hintLabel.sizeToFit()
-        ResultWindowChrome.placeCenteredNonFlipped(hintLabel, x: pad + 2, width: max(0, leftEdgeX - pad - 4), centerY: botH * 0.5)
+        ResultWindowChrome.placeCenteredNonFlipped(hintLabel, x: pad, width: max(0, leftEdgeX - pad - 2), centerY: botH * 0.5)
     }
 
     func applyWindowTheme(dark: Bool) {
         guard let win = window, let root = win.contentView else { return }
         ResultWindowChrome.applyAppearance(to: win, dark: dark)
         ResultWindowChrome.syncThemeButton(themeBtn, dark: dark)
-        controlStrip.layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.subtleFill, dark: dark)
-        controlStrip.layer?.borderColor = ResultTheme.cgColor(ResultTheme.borderHairline, dark: dark)
+        let dividerColor = ResultTheme.cgColor(ResultTheme.borderHairline, dark: dark)
+        controlDivider.layer?.backgroundColor = dividerColor
+        sourceDivider.layer?.backgroundColor = dividerColor
+        resultDivider.layer?.backgroundColor = dividerColor
         axBanner.layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.activeSoftFill, dark: dark)
         ResultWindowChrome.styleCardLayer(sourceCard, dark: dark)
         resultCard.layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.transWellFill, dark: dark)
-        resultCard.layer?.borderColor = ResultTheme.cgColor(ResultTheme.borderHairline, dark: dark)
+        resultCard.layer?.borderColor = dividerColor
         ResultWindowChrome.invalidateSubtree(root)
     }
 

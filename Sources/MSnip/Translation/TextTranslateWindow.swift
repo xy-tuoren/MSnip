@@ -55,7 +55,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
     var themeBtn: OCRPillButton!
     var pinBtn: OCRPillButton!
 
-    var controlStrip: NSView!
+    var controlDivider: NSView!
     var sourceLangPill: LightDropdownPill!
     var swapLangBtn: OCRPillButton!
     var targetLangPill: LightDropdownPill!
@@ -68,6 +68,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
 
     // 原文卡片
     var sourceCard: NSView!
+    var sourceDivider: NSView!
     var sourceHeaderLabel: NSTextField!
     var sourceCountLabel: NSTextField!
     var mergeLinesBtn: OCRPillButton!
@@ -80,6 +81,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
 
     // 译文卡片
     var resultCard: NSView!
+    var resultDivider: NSView!
     var resultHeaderLabel: NSTextField!
     var resultBadgeLabel: NSTextField!
     var resultScrollView: NSScrollView!
@@ -166,7 +168,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         NSApp.activate(ignoringOtherApps: true)
         win.orderFrontRegardless()
         win.makeKeyAndOrderFront(nil)
-        ResultWindowChrome.alignTrafficLights(in: win, barHeight: 42)
+        ResultWindowChrome.alignTrafficLights(in: win, barHeight: 36, customX: [12])
         if trimmed.isEmpty {
             win.makeFirstResponder(sourceTextView)
         }
@@ -182,7 +184,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
     func ensureWindowCreated() {
         if window != nil { return }
         let panel = TextTranslatePanel(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 430),
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 336),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -191,7 +193,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.isMovableByWindowBackground = true
-        panel.minSize = NSSize(width: 480, height: 340)
+        panel.minSize = NSSize(width: 420, height: 280)
         panel.isReleasedWhenClosed = false
         panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
         panel.standardWindowButton(.zoomButton)?.isHidden = true
@@ -235,7 +237,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
 
     func windowDidBecomeKey(_ notification: Notification) {
         isSuppressingAutoClose = false
-        ResultWindowChrome.alignTrafficLights(in: window, barHeight: 42)
+        ResultWindowChrome.alignTrafficLights(in: window, barHeight: 36, customX: [12])
         if let win = window { ResultWindowChrome.applyWindowLevel(to: win, alwaysOnTop: true) }
     }
 
@@ -577,16 +579,16 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
 
     private func resolveInitialFrame(near point: NSPoint, minSize: NSSize) -> NSRect {
         let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main ?? NSScreen.screens.first
-        guard let screen else { return NSRect(x: 200, y: 200, width: 560, height: 430) }
+        guard let screen else { return NSRect(x: 200, y: 200, width: 460, height: 336) }
         if isPinned {
             return ResultWindowKind.textTranslate.resolveInitialFrame(
-                defaultSize: NSSize(width: 560, height: 430), minSize: minSize, on: screen
+                defaultSize: NSSize(width: 460, height: 336), minSize: minSize, on: screen
             )
         }
         let vf = screen.visibleFrame
         let saved = ResultWindowKind.textTranslate.savedSize
-        let w = min(max(minSize.width, saved?.width ?? 560), vf.width - 24)
-        let h = min(max(minSize.height, saved?.height ?? 430), vf.height - 24)
+        let w = min(max(minSize.width, saved?.width ?? 460), vf.width - 24)
+        let h = min(max(minSize.height, saved?.height ?? 336), vf.height - 24)
         let rawX = point.x + 14
         let rawY = point.y - h - 14
         let x = min(max(vf.minX + 12, rawX), vf.maxX - w - 12)

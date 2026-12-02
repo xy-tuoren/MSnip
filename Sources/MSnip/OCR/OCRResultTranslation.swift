@@ -364,16 +364,20 @@ final class OCRPillButton: NSView {
     var symbolName: String? { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
     var isToggledOn: Bool = false { didSet { needsDisplay = true } }
     var isPrimaryAccent: Bool = false { didSet { needsDisplay = true } }
+    var pillHeight: CGFloat = 28 { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
+    var fontSize: CGFloat = 12 { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
     var onClick: (() -> Void)?
 
     private var hovered = false
 
     override var isFlipped: Bool { true }
 
-    init(title: String, symbol: String? = nil, primary: Bool = false) {
+    init(title: String, symbol: String? = nil, primary: Bool = false, height: CGFloat = 28, fontSize: CGFloat = 12) {
         self.title = title
         self.symbolName = symbol
         self.isPrimaryAccent = primary
+        self.pillHeight = height
+        self.fontSize = fontSize
         super.init(frame: .zero)
     }
 
@@ -382,12 +386,13 @@ final class OCRPillButton: NSView {
 
     override var intrinsicContentSize: NSSize {
         if title.isEmpty, symbolName != nil {
-            return NSSize(width: 28, height: 28)
+            return NSSize(width: pillHeight, height: pillHeight)
         }
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .medium)]
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: fontSize, weight: .medium)]
         let tw = (title as NSString).size(withAttributes: attrs).width
-        let iconW: CGFloat = symbolName != nil ? 17 : 0
-        return NSSize(width: ceil(tw + iconW + 22), height: 28)
+        let iconW: CGFloat = symbolName != nil ? (fontSize + 4) : 0
+        let hPad: CGFloat = pillHeight <= 24 ? 16 : 22
+        return NSSize(width: ceil(tw + iconW + hPad), height: pillHeight)
     }
 
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
@@ -409,13 +414,14 @@ final class OCRPillButton: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let cornerR: CGFloat = pillHeight <= 24 ? 5.5 : 7.0
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let path = CGPath(roundedRect: r, cornerWidth: 7.0, cornerHeight: 7.0, transform: nil)
+        let path = CGPath(roundedRect: r, cornerWidth: cornerR, cornerHeight: cornerR, transform: nil)
 
         ctx.saveGState()
         let fg: NSColor
         if isPrimaryAccent {
-            MSnipUITheme.drawPrimaryCTA(ctx: ctx, rect: r, radius: 7.0, hovered: hovered)
+            MSnipUITheme.drawPrimaryCTA(ctx: ctx, rect: r, radius: cornerR, hovered: hovered)
             fg = .white
         } else if isToggledOn {
             ctx.setFillColor(ResultTheme.activeSoftFill.cgColor)
@@ -437,24 +443,26 @@ final class OCRPillButton: NSView {
             fg = ResultTheme.inkPrimary
         }
 
+        let iconPt: CGFloat = pillHeight <= 22 ? 11.0 : (pillHeight <= 24 ? 12.0 : 13.0)
         if title.isEmpty, let sym = symbolName {
-            GeekTheme.drawSymbol(sym, pointSize: 13.0, weight: .medium, in: bounds, alpha: 0.96, tint: fg)
+            GeekTheme.drawSymbol(sym, pointSize: iconPt, weight: .medium, in: bounds, alpha: 0.96, tint: fg)
             ctx.restoreGState()
             return
         }
 
-        let font = NSFont.systemFont(ofSize: 12, weight: (isPrimaryAccent || isToggledOn) ? .semibold : .medium)
-        let symEntry = symbolName.flatMap { GeekTheme.symbolEntry($0, pointSize: 12.0, weight: .medium) }
+        let font = NSFont.systemFont(ofSize: fontSize, weight: (isPrimaryAccent || isToggledOn) ? .semibold : .medium)
+        let symPt = max(10.5, fontSize)
+        let symEntry = symbolName.flatMap { GeekTheme.symbolEntry($0, pointSize: symPt, weight: .medium) }
         let iconW = symEntry?.pointSize.width ?? 0
-        let gap: CGFloat = symEntry != nil ? 5.0 : 0
+        let gap: CGFloat = symEntry != nil ? 4.5 : 0
         let textW = GeekTheme.measureTextWidth(title, font: font)
-        var startX = max(6, GeekTheme.snap((bounds.width - (iconW + gap + textW)) * 0.5))
+        var startX = max(5, GeekTheme.snap((bounds.width - (iconW + gap + textW)) * 0.5))
 
         if let sym = symbolName, symEntry != nil {
-            GeekTheme.drawSymbol(sym, pointSize: 12.0, weight: .medium, in: CGRect(x: startX, y: 0, width: iconW, height: bounds.height), alpha: 0.96, tint: fg)
+            GeekTheme.drawSymbol(sym, pointSize: symPt, weight: .medium, in: CGRect(x: startX, y: 0, width: iconW, height: bounds.height), alpha: 0.96, tint: fg)
             startX += iconW + gap
         }
-        GeekTheme.drawText(title, in: CGRect(x: startX, y: 0, width: max(12, bounds.width - startX - 6), height: bounds.height), font: font, color: fg)
+        GeekTheme.drawText(title, in: CGRect(x: startX, y: 0, width: max(12, bounds.width - startX - 5), height: bounds.height), font: font, color: fg)
         ctx.restoreGState()
     }
 }
