@@ -402,8 +402,8 @@ final class OCRPillButton: NSView {
         }
         let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: fontSize, weight: .medium)]
         let tw = (title as NSString).size(withAttributes: attrs).width
-        let iconW: CGFloat = symbolName != nil ? (fontSize + 4) : 0
-        let hPad: CGFloat = pillHeight <= 24 ? 16 : 22
+        let iconW: CGFloat = symbolName != nil ? (fontSize + 3.5) : 0
+        let hPad: CGFloat = pillHeight <= 20 ? 13 : (pillHeight <= 24 ? 16 : 22)
         return NSSize(width: ceil(tw + iconW + hPad), height: pillHeight)
     }
 
@@ -453,7 +453,7 @@ final class OCRPillButton: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let cornerR: CGFloat = pillHeight <= 24 ? 5.5 : 7.0
+        let cornerR: CGFloat = pillHeight <= 20 ? 5.0 : (pillHeight <= 24 ? 5.5 : 7.0)
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
         let path = CGPath(roundedRect: r, cornerWidth: cornerR, cornerHeight: cornerR, transform: nil)
 
@@ -482,7 +482,7 @@ final class OCRPillButton: NSView {
             fg = ResultTheme.inkPrimary
         }
 
-        let iconPt: CGFloat = pillHeight <= 22 ? 11.0 : (pillHeight <= 24 ? 12.0 : 13.0)
+        let iconPt: CGFloat = pillHeight <= 18 ? 9.5 : (pillHeight <= 20 ? 10.5 : (pillHeight <= 22 ? 11.0 : (pillHeight <= 24 ? 11.5 : 13.0)))
         if title.isEmpty, let sym = symbolName {
             GeekTheme.drawSymbol(sym, pointSize: iconPt, weight: .medium, in: bounds, alpha: 0.96, tint: fg)
             ctx.restoreGState()
@@ -490,7 +490,7 @@ final class OCRPillButton: NSView {
         }
 
         let font = NSFont.systemFont(ofSize: fontSize, weight: (isPrimaryAccent || isToggledOn) ? .semibold : .medium)
-        let symPt = max(10.5, fontSize)
+        let symPt = max(9.5, fontSize - 0.5)
         let symEntry = symbolName.flatMap { GeekTheme.symbolEntry($0, pointSize: symPt, weight: .medium) }
         let iconW = symEntry?.pointSize.width ?? 0
         let gap: CGFloat = symEntry != nil ? 4.5 : 0

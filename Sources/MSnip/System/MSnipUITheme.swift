@@ -194,6 +194,7 @@ final class LightDropdownPill: NSView {
     var selectedIndex: Int = 0 { didSet { needsDisplay = true } }
     var customDisplayTitle: String? { didSet { needsDisplay = true } }
     var symbolName: String? { didSet { needsDisplay = true } }
+    var fontSize: CGFloat = 12 { didSet { needsDisplay = true } }
     var onSelect: ((Int) -> Void)?
     var onCustomClick: ((NSView) -> Void)?
 
@@ -286,8 +287,10 @@ final class LightDropdownPill: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let compact = bounds.height <= 23
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let path = CGPath(roundedRect: r, cornerWidth: 6.5, cornerHeight: 6.5, transform: nil)
+        let cornerR: CGFloat = compact ? 5.5 : 6.5
+        let path = CGPath(roundedRect: r, cornerWidth: cornerR, cornerHeight: cornerR, transform: nil)
         ctx.saveGState()
         ctx.setFillColor((hovered ? ResultTheme.subtleFill : ResultTheme.cardSolid).cgColor)
         ctx.addPath(path)
@@ -297,23 +300,25 @@ final class LightDropdownPill: NSView {
         ctx.addPath(path)
         ctx.strokePath()
 
-        var leftX: CGFloat = 9
+        var leftX: CGFloat = compact ? 7 : 9
         if let sym = symbolName {
-            let w = max(14, GeekTheme.symbolEntry(sym, pointSize: 12.0, weight: .medium)?.pointSize.width ?? 14)
-            GeekTheme.drawSymbol(sym, pointSize: 12.0, weight: .medium, in: CGRect(x: leftX, y: 0, width: w, height: bounds.height), alpha: 0.92, tint: ResultTheme.accent)
-            leftX += w + 5
+            let symPt: CGFloat = compact ? 10.5 : 12.0
+            let w = max(compact ? 12 : 14, GeekTheme.symbolEntry(sym, pointSize: symPt, weight: .medium)?.pointSize.width ?? (compact ? 12 : 14))
+            GeekTheme.drawSymbol(sym, pointSize: symPt, weight: .medium, in: CGRect(x: leftX, y: 0, width: w, height: bounds.height), alpha: 0.92, tint: ResultTheme.accent)
+            leftX += w + (compact ? 4 : 5)
         }
 
         let currentTitle = customDisplayTitle ?? (items.indices.contains(selectedIndex) ? items[selectedIndex] : L("未选择"))
-        let textMaxW = max(24, bounds.width - leftX - 20)
+        let rightPad: CGFloat = compact ? 17 : 20
+        let textMaxW = max(24, bounds.width - leftX - rightPad)
         GeekTheme.drawText(
             currentTitle,
             in: CGRect(x: leftX, y: 0, width: textMaxW, height: bounds.height),
-            font: .systemFont(ofSize: 12, weight: .medium),
+            font: .systemFont(ofSize: fontSize, weight: .medium),
             color: ResultTheme.inkPrimary
         )
 
-        ToolbarView.drawSmallChevron(ctx: ctx, x: bounds.width - 10, centerY: bounds.midY, active: hovered)
+        ToolbarView.drawSmallChevron(ctx: ctx, x: bounds.width - (compact ? 8.5 : 10), centerY: bounds.midY, active: hovered)
         ctx.restoreGState()
     }
 }

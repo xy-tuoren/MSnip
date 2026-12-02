@@ -168,7 +168,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         NSApp.activate(ignoringOtherApps: true)
         win.orderFrontRegardless()
         win.makeKeyAndOrderFront(nil)
-        ResultWindowChrome.alignTrafficLights(in: win, barHeight: 36, customX: [12])
+        ResultWindowChrome.alignTrafficLights(in: win, barHeight: 32, customX: [12])
         if trimmed.isEmpty {
             win.makeFirstResponder(sourceTextView)
         }
@@ -184,7 +184,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
     func ensureWindowCreated() {
         if window != nil { return }
         let panel = TextTranslatePanel(
-            contentRect: NSRect(x: 0, y: 0, width: 460, height: 336),
+            contentRect: NSRect(x: 0, y: 0, width: 450, height: 326),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -193,7 +193,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.isMovableByWindowBackground = true
-        panel.minSize = NSSize(width: 420, height: 280)
+        panel.minSize = NSSize(width: 410, height: 270)
         panel.isReleasedWhenClosed = false
         panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
         panel.standardWindowButton(.zoomButton)?.isHidden = true
@@ -238,7 +238,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
 
     func windowDidBecomeKey(_ notification: Notification) {
         isSuppressingAutoClose = false
-        ResultWindowChrome.alignTrafficLights(in: window, barHeight: 36, customX: [12])
+        ResultWindowChrome.alignTrafficLights(in: window, barHeight: 32, customX: [12])
         if let win = window { ResultWindowChrome.applyWindowLevel(to: win, alwaysOnTop: true) }
     }
 
@@ -581,16 +581,16 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
 
     private func resolveInitialFrame(near point: NSPoint, minSize: NSSize) -> NSRect {
         let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main ?? NSScreen.screens.first
-        guard let screen else { return NSRect(x: 200, y: 200, width: 460, height: 336) }
+        guard let screen else { return NSRect(x: 200, y: 200, width: 450, height: 326) }
         if isPinned {
             return ResultWindowKind.textTranslate.resolveInitialFrame(
-                defaultSize: NSSize(width: 460, height: 336), minSize: minSize, on: screen
+                defaultSize: NSSize(width: 450, height: 326), minSize: minSize, on: screen
             )
         }
         let vf = screen.visibleFrame
         let saved = ResultWindowKind.textTranslate.savedSize
-        let w = min(max(minSize.width, saved?.width ?? 460), vf.width - 24)
-        let h = min(max(minSize.height, saved?.height ?? 336), vf.height - 24)
+        let w = min(max(minSize.width, saved?.width ?? 450), vf.width - 24)
+        let h = min(max(minSize.height, saved?.height ?? 326), vf.height - 24)
         let rawX = point.x + 14
         let rawY = point.y - h - 14
         let x = min(max(vf.minX + 12, rawX), vf.maxX - w - 12)
