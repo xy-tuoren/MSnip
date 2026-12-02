@@ -15,7 +15,7 @@
   - `ScrollBidirectionalStitcher.swift`：双向长截图。开始位置往下由正向拼接器接在末尾，往上由反向拼接器（`reversed`，每帧上下翻转后拼）接在开头，两边共用同一套对齐与固定栏处理，结束时在开始那一帧处对接（固定顶栏只留一份）；只在画面靠近开始位置或越过它往上跟丢时才喂给反向拼接器。还负责实时预览：长图按固定宽度渲染、只取当前画面附近的一段，并给出当前画面在长图里的位置（预览里的定位框）。改动拼接逻辑后跑 `ScrollRealWorldTests`（整页按真实滚动轨迹切帧，结果须逐像素一致；含 1x 屏终端输出与先往上再往下的双向轨迹）。
   - `MediaClipEncoder.swift` / `SparseGIF.swift` / `RecordingOverlayCompositor.swift` / `MP4FramePipeline.swift`：LZ4 磁盘流式暂存 GIF 与硬件 H.264 MP4 编码器及点击波纹/按键 HUD 合成；长 GIF 逐帧取色，少色不透明画面优先只写变化矩形；MP4 同尺寸帧只复制一次，直接在编码缓冲上画叠加层。
   - `OCRImagePreprocessor.swift` / `OCRTextFormatter.swift` / `OCRLatexModels.swift`：OCR 图像预处理（小图放大、补同色留白；不放大的竖长图只补上下，左右留白会让 Vision 漏掉一半以上的行；长宽比超过 6 的长图由 `OCRStripPlanner` 切成重叠的段分别识别，整张交给 Vision 超过约 8 倍会一个字都认不出）、排版/表格重组、一键隐码的敏感字段识别（增强图与原图各识字一遍取并集，容忍 @ 被认成 0 等，同一邮箱一处认对处处遮住）与多引擎 OCR/LaTeX 模型配置。
-  - `TranslationModels.swift` / `TranslationConfigStore.swift` / `LLMProtocolHelpers.swift`：多协议翻译配置、`0600` 本地隔离与可选系统钥匙串（`Security`）加密凭据仓。
+  - `TranslationModels.swift` / `TranslationConfigStore.swift` / `LLMProtocolHelpers.swift` / `TextTranslationPipeline.swift`：多协议翻译配置（每个服务记住上次拉到的模型列表及当时的接口地址，接口地址变了就不再给出）、`0600` 本地隔离与可选系统钥匙串（`Security`）加密凭据仓；文本翻译的断行合并、敏感应用过滤、系统词典解析与内存翻译历史。
   - `ClipboardImagePromise.swift` / `CaptureHistoryRing.swift` / `ColorSampling.swift` / `ShortcutModels.swift`：延迟剪贴板提供器、异步微缩略图环形历史与取色/快捷键模型。
   - `SmartClipboardProjectionManager.swift` / `EditorPasteMonitor.swift`：终端、编辑器与访达粘贴适配（终端里贴出临时 PNG 路径、访达里贴文件、普通应用贴图片；编辑器里只在必要时短暂监听内置终端焦点）。
   - `CommandAndShelfModels.swift` / `HotKeyConflictModels.swift` / `ImageExportOptions.swift` / `TextPinCardRenderer.swift`：识字呈现方式（自动 / 静默直拷 / 双栏面板；`OCRDefaultPresentation.decide` 按图的大小决定，所有识字入口经 `AppController.presentOCR` 统一执行，⌥ 换成另一种；自动选了静默时识别出超过 15 行或表格仍打开双栏核对）与暂存架模型、热键冲突模型、外观与导出选项、剪贴板文字转便签贴图。
@@ -36,10 +36,10 @@
   - `Collage/`：多图拼接与合并 PDF 工作室（侧栏分为布局 / 样式 / 角标与水印 / 导出，间距在宽松与紧凑之间按需取值，放不下才滚动；底色用快捷色板与「更多颜色」取色弹窗；导出按 0.25–2× 等比缩放；PDF 可选原图大小 / A4 / Letter 与方向）、内嵌二次标注；看大图交给系统快速查看（`CollageQuickLook` 先写临时 PNG，面板或窗口关闭即删）。
   - `Shelf/`：顶部高密度暂存架（最近截图、录屏、拖拽文件与文本便签）。
   - `OCR/`：Vision 离线识字提取器（`VisionTextExtractor`：文字、二维码 / 条码与表格结构，超长图分段识别后按归属区合并；识字、扫码与一键隐码由 `VisionWorkerHost` 按需拉起的 `--vision-worker` 子进程执行，闲置 25 秒退出以归还模型内存，子进程不可用时回退到主进程）、双栏 OCR 识字对照窗（左栏原图按比例缩放留白，`LiveTextImageView` 通过 `contentsRect(for:)` 把原图实际区域告诉系统实况文本图层，否则高亮字块与拖选会偏进留白）、多引擎云 OCR 与 LaTeX 公式识别服务及 `WKWebView` KaTeX 预览（先显示离线 MathML；KaTeX 样式表、脚本与这条公式用到的字体都就绪后才替换，否则字体下载期间公式会整块隐形）。
-  - `Translation/`：Apple 原生离线翻译桥接、LLM SSE 流式与主流云翻译客户端、翻译调度与目标语言选择器。
+  - `Translation/`：Apple 原生离线翻译桥接、LLM SSE 流式与主流云翻译客户端、翻译调度与语言选择器；文本翻译小窗（`TextTranslateWindow` / `Layout` / `Actions` / `Cards`：源语种只在窗口内生效、不写全局，截图翻译始终自动检测；复制与 `⌥↩` 回填只取已完成的译文）、`SelectionTextGrabber` 划词取词（先读辅助功能选区，读不到再临时 `⌘C`：剪贴板过大存不下快照时不发、上一次取词与还原未结束时忽略新触发、等写入 0.5 秒后再观察 1 秒迟到写入并还原）与 `SystemDictionaryAndTTS` 系统词典查词及朗读。
   - `Settings/`：4 标签设置窗口（通用 / 快捷键 / 识字与翻译 / 模型与服务；主控制器沿用旧名 `TranslationSettingsWindow`）、设置读写边界 `SettingsPersistence`、热键冲突体检与添加服务弹窗，以及设置、拼图、权限引导共用的 Geek 自绘控件和它们的旁白 / 键盘支持（`GeekControlAccessibility`）。
   - `Debug/`：仅 Debug 构建的离屏检查：`--debug-render-settings` 的窗口渲染与截断审计、实况文本对位、设置保存次数审计。
-  - `System/`：Carbon/CGEventTap 全局热键、剪贴板/保存面板、全局外观协调、权限引导、Toast HUD、悬浮速览卡、诊断日志接入（`DiagnosticLogging`）与检查更新（`UpdateChecker`：每次打开设置面板静默检查一次并复用 ETag，有新版时点亮设置窗左上角版本胶囊并在菜单顶部出现入口，后台不轮询、开发构建不联网）。
+  - `System/`：`MSnipOptionPopover` 全应用统一下拉菜单（换到另一个下拉时旧菜单立即关闭，关闭回调按弹出序号只清理自己）、Carbon/CGEventTap 全局热键、剪贴板/保存面板、全局外观协调、权限引导、Toast HUD、悬浮速览卡、诊断日志接入（`DiagnosticLogging`）与检查更新（`UpdateChecker`：每次打开设置面板静默检查一次并复用 ETag，有新版时点亮设置窗左上角版本胶囊并在菜单顶部出现入口，后台不轮询、开发构建不联网）。
 - `Sources/MSnipTests/`：零外部测试框架依赖的自动化单测套件（兼容仅安装 CommandLineTools 的环境）。
 - `Resources/<语言>.lproj/`：`Localizable.strings`（英文译文表，键为源码中的中文原文）与 `InfoPlist.strings`（权限说明）；`bundle.sh` 去掉整行注释后以 UTF-8 文本拷入 App（比二进制 plist 小约 20%），因此注释必须写在单行 `/* … */` 内；`Localizable.strings` 再用 LZMA 压成 `Localizable.strings.lzma`（约省 2/3，由 `MSnipL10n.loadTable` 解压读取），`InfoPlist.strings` 由系统读取，保持原样。
 - `scripts/`：`bundle.sh`（单文件行数守门、按芯片单架构构建（默认本机架构，`--arch x86_64` 交叉编译 Intel 版；arm64 ≤ 3.5 MB、x86_64 ≤ 4 MB 体积守门）、纯矢量图标 `.icns` 生成（切片存为调色板 PNG，超过 256 色的大尺寸只合并抗锯齿边缘色，误差超限自动回退真彩）与签名；本地构建也开启加固运行时，`--release` 改用 Developer ID 签名并公证）、`notarize.sh`（Developer ID 签名、Apple 公证、盖章与 Gatekeeper 复核）、`install.sh`、`setup-cert.sh`、`update-cask.sh`（按 Release 上 arm64 与 x86_64 两个包生成按芯片分发的 Cask，并核对包内版本与架构）。

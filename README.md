@@ -55,7 +55,7 @@ Unzip and drag into Applications. Because the app is not notarized by Apple yet,
 > [!IMPORTANT]
 > The only official sources are GitHub Releases and Homebrew. MSnip is free for personal use; if you paid for it anywhere, ask the seller for a refund.
 
-**Requirements & permissions**: macOS 14 Sonoma or later on Apple silicon or Intel (Apple offline translation requires macOS 15+; on macOS 12–13 use [v0.9.4](https://github.com/xy-tuoren/MSnip/releases/tag/v0.9.4)). **Screen Recording** is required; **Accessibility** is optional. It enables control-level snapping, auto-scroll in scrolling capture, priority over conflicting shortcuts, and detecting IDE terminals. It also lets `Esc` and other keys work in scrolling capture, delayed capture, recording and the shelf while another app is in front, and closes an open menu after you capture it. Without it, these features are unavailable; capturing, pinning, recording and OCR still work. UI supports English and 简体中文.
+**Requirements & permissions**: macOS 14 Sonoma or later on Apple silicon or Intel (Apple offline translation requires macOS 15+; on macOS 12–13 use [v0.9.4](https://github.com/xy-tuoren/MSnip/releases/tag/v0.9.4)). **Screen Recording** is required; **Accessibility** is optional. It enables control-level snapping, auto-scroll in scrolling capture, priority over conflicting shortcuts, detecting IDE terminals, and grabbing selected text and pasting translations back for text translation. It also lets `Esc` and other keys work in scrolling capture, delayed capture, recording and the shelf while another app is in front, and closes an open menu after you capture it. Without it, these features are unavailable; capturing, pinning, recording and OCR still work. UI supports English and 简体中文.
 
 <details>
 <summary><b>Build from source (optional)</b></summary>
@@ -207,7 +207,8 @@ MSnip lives in the menu bar and stays out of the Dock, with zero third-party dep
   - **Scrolling capture** (`⌥F` or `L`): vertical and horizontal stitching in both directions from where you start, with automatic sticky-bar removal, `⌘Z` segment undo and out-of-step self-recovery; the live preview marks which part of the long image is on screen;
   - **Area recording** (`⌥R` or `V`): hardware H.264 MP4 (Standard / HD / Original Retina 1:1, at 30 / 60 fps or display refresh rate) with system audio, click ripples, shortcut badges, **8 live recording annotation tools (pen, highlighter, arrow, rectangle, ellipse, step counter, capsule text and spotlight + 2.6 s laser auto-fade & undo/redo)**, and lossless start/end trimming; GIF in Light / Standard / HD streamed to disk via LZ4 so long clips stay light on RAM.
 - **OCR, translation & math to LaTeX** (`⌥E` / `⌥D`):
-  - **Translation**: paragraph-level in-place translation (hold mouse to view original) and streaming side-by-side view; Apple offline translation on macOS 15+, LLMs over OpenAI Chat / Responses, Anthropic Messages and Gemini protocols (DeepSeek, Zhipu, Qwen, Doubao, Kimi, Ollama and custom relays with primary / fallback failover), plus Tencent, Baidu, Youdao and DeepL; API keys can be stored in the macOS Keychain;
+  - **Text translation** (`⌥X`): select text in any app and press the shortcut to translate it, or get a small input window when nothing is selected. Pick the source language or swap languages, use an LLM to polish, fix grammar or explain, and compare several services side by side. Single words show a system dictionary entry with pronunciation, and `⌥↩` pastes the translation back. Selection is read through Accessibility; when that fails, MSnip copies with `⌘C` briefly and restores your clipboard;
+  - **Translation**: paragraph-level in-place translation (hold mouse to view original) and streaming side-by-side view; Apple offline translation on macOS 15+, LLMs over OpenAI Chat / Responses, Anthropic Messages and Gemini protocols (DeepSeek, Zhipu, Qwen, Doubao, Kimi, Ollama and custom relays with primary / fallback failover), plus Tencent, Baidu, Youdao and DeepL; API keys can be stored in the macOS Keychain, and fetched model lists are saved so you can pick a model from a dropdown later;
   - **OCR**: auto (default: small areas are copied silently; large areas, scrolling captures and long results open side by side), silent copy, or side-by-side view. Captures, scrolling captures, pins, Quick Access and the Shelf all follow this setting, and `⌥` switches to the other mode. Very long scrolling captures are recognized in overlapping strips. Engines: Apple offline OCR, vision LLMs, Baidu, Tencent, Youdao or custom HTTP endpoints (Umi-OCR / PaddleOCR / RapidOCR), including table-to-Markdown / TSV and QR / barcode scanning;
   - **Math**: vision LLMs, SimpleTex, Mathpix or basic offline symbol recognition, previewed instantly with offline MathML and typeset with KaTeX when online.
 
@@ -242,6 +243,7 @@ Four built-in global presets or custom bindings; Settings › Shortcuts can scan
 | **Capture current screen** | `⌥S` | `⌃3` | `F3` | `⌃⌘S` |
 | **Translate screenshot** | `⌥D` | `⌃4` | `F4` | `⌃⌘D` |
 | **Extract text (OCR)** | `⌥E` | `⌃5` | `F5` | `⌃⌘E` |
+| **Text translation** | `⌥X` | `⌃0` | `F10` | `⌃⌘X` |
 | **Record area (GIF / MP4)** | `⌥R` | `⌃6` | `F6` | `⌃⌘R` |
 | **Delayed capture** | `⌥W` | `⌃7` | `F7` | `⌃⌘W` |
 | **Scrolling capture** | `⌥F` | `⌃8` | `F8` | `⌃⌘G` |
