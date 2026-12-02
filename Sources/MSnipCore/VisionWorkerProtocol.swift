@@ -8,6 +8,7 @@ public enum VisionWorkerOp: UInt8, Sendable {
     case ocr = 1
     case barcodes = 2
     case sensitiveBoxes = 3
+    case formula = 4
 }
 
 public struct VisionWorkerRequestHeader: Equatable, Sendable {

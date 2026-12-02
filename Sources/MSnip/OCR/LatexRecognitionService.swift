@@ -126,8 +126,8 @@ enum LatexRecognitionService {
     }
 
     private static func offlineFallback(image: CGImage, t0: CFAbsoluteTime, notice: String) async -> LatexRecognitionOutcome {
-        let output = await VisionTextExtractor.recognizeTextOnlyOffMain(cgImage: image)
-        let latex = LatexPostProcessor.heuristicUnicodeToLatex(output.formattedText(for: .preserveLines))
+        let result = await VisionWorkerClient.shared.request(op: .formula, image: image)
+        let latex = LatexPostProcessor.heuristicUnicodeToLatex(OCRTextFormatter.format(result.observations, mode: .preserveLines))
         let ms = max(1, Int(((CFAbsoluteTimeGetCurrent() - t0) * 1000).rounded()))
         return LatexRecognitionOutcome(rawLatex: latex, providerName: L("Apple Vision 离线基础"), elapsedMs: ms, usedOfflineFallback: true, notice: notice)
     }

@@ -88,7 +88,7 @@ enum VisionTextExtractor {
 
             var preserved = OCRTextFormatter.format(observations, mode: .preserveLines)
             var merged = OCRTextFormatter.format(observations, mode: .mergeParagraphs)
-            let table = OCRTableFormatter.extractTable(from: observations)
+            let table = OCRTableFormatter.extractTable(from: observations, imageSize: CGSize(width: cgImage.width, height: cgImage.height))
 
             // 若精确 Vision 未检出（如极度艺术字/竖排海报），回退使用 VisionKit transcript 兜底
             if preserved.isEmpty, let analysis = liveObj as? ImageAnalysis {
@@ -156,7 +156,7 @@ enum VisionTextExtractor {
         let (observations, qrList) = await performAccurateVisionOCR(cgImage: cgImage, exactCodeMode: exactCodeMode)
         let preserved = OCRTextFormatter.format(observations, mode: .preserveLines)
         let merged = OCRTextFormatter.format(observations, mode: .mergeParagraphs)
-        let table = OCRTableFormatter.extractTable(from: observations)
+        let table = OCRTableFormatter.extractTable(from: observations, imageSize: CGSize(width: cgImage.width, height: cgImage.height))
         return OCRRecognitionOutput(qrPayloads: qrList, preservedText: preserved, mergedText: merged, tableResult: table, liveAnalysisObject: nil)
     }
 
@@ -194,7 +194,14 @@ enum VisionTextExtractor {
         switch op {
         case .ocr:
             let (obs, codes) = runAccurateVisionOCRInProcess(cgImage: cgImage, exactCodeMode: exactCodeMode, detectBarcodes: detectBarcodes)
-            return VisionWorkerResponse(observations: obs, barcodes: codes)
+            let repaired = recoveringTableCells(in: cgImage, observations: obs)
+            return VisionWorkerResponse(observations: repaired, barcodes: codes)
+        case .formula:
+            if let line = recognizeInlineFormula(in: cgImage) {
+                return VisionWorkerResponse(observations: [line])
+            }
+            let (obs, _) = runAccurateVisionOCRInProcess(cgImage: cgImage, exactCodeMode: false, detectBarcodes: false)
+            return VisionWorkerResponse(observations: obs)
         case .barcodes:
             return VisionWorkerResponse(barcodes: runDetectBarcodesInProcess(cgImage: cgImage))
         case .sensitiveBoxes:
@@ -273,7 +280,7 @@ enum VisionTextExtractor {
         return (observations, codes)
     }
 
-    private static func recognizeSingleImage(
+    static func recognizeSingleImage(
         _ cgImage: CGImage,
         exactCodeMode: Bool,
         detectBarcodes: Bool
@@ -311,7 +318,7 @@ enum VisionTextExtractor {
         return (observations, qrPayloads)
     }
 
-    private static func makeAccurateTextRequest(exactCodeMode: Bool) -> VNRecognizeTextRequest {
+    static func makeAccurateTextRequest(exactCodeMode: Bool) -> VNRecognizeTextRequest {
         let req = VNRecognizeTextRequest()
         req.revision = VNRecognizeTextRequestRevision3
         req.automaticallyDetectsLanguage = true
