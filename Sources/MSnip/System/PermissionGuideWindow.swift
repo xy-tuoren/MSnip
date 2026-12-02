@@ -272,7 +272,7 @@ final class PermissionGuideController: NSObject, NSWindowDelegate, ReleasableWin
 
         openPaneTask = Task { @MainActor [weak self] in
             guard let self, self.isSessionActive else { return }
-            // 先在真正缺少权限时才清理无证书 ad-hoc 僵尸记录，避免误删已生效但 CGPreflight 假阴性的录屏授权
+            // 先确认真的缺少权限，再清理旧授权记录，避免误删已生效但 CGPreflight 假阴性的录屏授权
             let alreadyGranted: Bool
             switch pane {
             case .screenRecording: alreadyGranted = await ScreenCapturer.hasScreenCapturePermission()
@@ -291,10 +291,9 @@ final class PermissionGuideController: NSObject, NSWindowDelegate, ReleasableWin
             if pane == .screenRecording { ScreenCapturer.hasTCCRecord = false }
 
             if let bundleID = Bundle.main.bundleIdentifier {
-                let bundlePath = Bundle.main.bundlePath
                 let tccService = (pane == .screenRecording) ? "ScreenCapture" : "Accessibility"
                 await Task.detached(priority: .userInitiated) {
-                    Self.purgeStaleAdHocTCCOffMain(bundlePath: bundlePath, bundleID: bundleID, tccService: tccService)
+                    Self.purgeStaleTCCOffMain(bundleID: bundleID, tccService: tccService)
                 }.value
             }
             guard !Task.isCancelled, self.isSessionActive else { return }
@@ -314,11 +313,11 @@ final class PermissionGuideController: NSObject, NSWindowDelegate, ReleasableWin
         }
     }
 
-    /// 针对手动覆盖或 Homebrew 升级后的无证书 `ad-hoc` 包：仅在实测无权限后，于后台清理旧版或副本残留的僵尸记录
-    private nonisolated static func purgeStaleAdHocTCCOffMain(bundlePath: String, bundleID: String, tccService: String) {
-        let sigInfo = readCodesignStderr(bundlePath: bundlePath)
-        guard UpdateCheck.isAdHocSigned(codesignOutput: sigInfo) else { return }
-
+    /// 实测没有权限时，先在后台清掉旧的授权记录，再让用户拖入：
+    /// - ad-hoc 包（下载版、Homebrew）：记录绑定旧版本的 CDHash，升级后列表里开关看着开着却不生效；
+    /// - 证书签名包（本机证书、开发者证书）：同一台 Mac 装过 ad-hoc 包时，记录同样绑在那个 CDHash 上，
+    ///   之后怎么拨开关都加不上。以前只清 ad-hoc 包，证书签名包会卡在这里
+    private nonisolated static func purgeStaleTCCOffMain(bundleID: String, tccService: String) {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
         proc.arguments = ["reset", tccService, bundleID]
@@ -326,20 +325,7 @@ final class PermissionGuideController: NSObject, NSWindowDelegate, ReleasableWin
         proc.standardError = FileHandle.nullDevice
         do { try proc.run() } catch { return }
         proc.waitUntilExit()
-        MSnipLog.info(.permission, "Reset stale ad-hoc TCC entry before onboarding: \(tccService) status=\(proc.terminationStatus)")
-    }
-
-    private nonisolated static func readCodesignStderr(bundlePath: String) -> String {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
-        proc.arguments = ["-dvvv", bundlePath]
-        let errPipe = Pipe()
-        proc.standardOutput = FileHandle.nullDevice
-        proc.standardError = errPipe
-        do { try proc.run() } catch { return "" }
-        let data = errPipe.fileHandleForReading.readDataToEndOfFile()
-        proc.waitUntilExit()
-        return String(decoding: data, as: UTF8.self)
+        MSnipLog.info(.permission, "Reset stale TCC entry before onboarding: \(tccService) status=\(proc.terminationStatus)")
     }
 
     private func activateSystemSettings() {
