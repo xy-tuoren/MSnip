@@ -307,28 +307,27 @@ final class GeekDropdownPill: NSView {
 
     override func mouseDown(with event: NSEvent) { openMenu() }
 
-    /// 弹出选项菜单（鼠标、键盘与旁白共用）
+    /// 弹出选项列表（鼠标、键盘与旁白共用，复用全软件统一的自定义 Popover 样式）
     func openMenu() {
         if let custom = onCustomClick {
             custom(self)
             return
         }
         guard !items.isEmpty else { return }
-        let menu = NSMenu()
-        for (idx, title) in items.enumerated() {
-            let item = NSMenuItem(title: title, action: #selector(handlePick(_:)), keyEquivalent: "")
-            item.tag = idx
-            item.state = (idx == selectedIndex) ? .on : .off
-            item.target = self
-            menu.addItem(item)
+        let opts = items.enumerated().map { idx, title in
+            MSnipOptionItem(id: "\(idx)", title: title, isSelected: idx == selectedIndex)
         }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.height + 3), in: self)
-    }
-
-    @objc private func handlePick(_ sender: NSMenuItem) {
-        guard items.indices.contains(sender.tag) else { return }
-        selectedIndex = sender.tag
-        onSelect?(sender.tag)
+        MSnipOptionPopover.shared.showSingleSelect(
+            anchoredTo: self,
+            dark: GeekTheme.isDark,
+            items: opts,
+            minWidth: max(180, bounds.width)
+        ) { [weak self] idx, _ in
+            guard let self, self.items.indices.contains(idx) else { return }
+            self.selectedIndex = idx
+            self.onSelect?(idx)
+            GeekAccessibility.announceValueChange(self)
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -590,6 +589,7 @@ extension TranslationSettingsWindow {
         HotKeyConflictPopover.shared.closeIfShown()
         ProviderAddAndPresetPopover.shared.closeIfShown()
         LanguagePickerPopover.shared.closeIfShown()
+        MSnipOptionPopover.shared.closeIfShown()
         if let win = window {
             win.appearance = GeekTheme.windowAppearance
             win.backgroundColor = GeekTheme.windowBg

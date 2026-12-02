@@ -13,6 +13,7 @@ extension TextTranslateWindowController {
 
         let enabled = TranslationService.shared.selectableProfiles
         enginePill.items = enabled.map(\.displayName)
+        enginePill.itemSubtitles = enabled.map { Self.serviceKindBadge($0.kind) }
         let parallel = activeCompareProfiles
         compareBtn.isToggledOn = parallel.count >= 2
         if parallel.count >= 2 {
@@ -58,34 +59,55 @@ extension TextTranslateWindowController {
         triggerTranslationIfNonEmpty()
     }
 
-    func showCompareProfilesMenu(anchoredTo anchor: NSView) {
-        let enabled = TranslationService.shared.selectableProfiles
-        let menu = NSMenu()
-        let header = NSMenuItem(title: L("多引擎并行对照（勾选 2–3 个同时对比）"), action: nil, keyEquivalent: "")
-        header.isEnabled = false
-        menu.addItem(header)
-
-        let selectedSet = Set(compareProfileIDs)
-        for (idx, profile) in enabled.enumerated() {
-            let item = NSMenuItem(title: profile.displayName, action: #selector(toggleCompareProfileItem(_:)), keyEquivalent: "")
-            item.tag = idx
-            item.target = self
-            item.state = selectedSet.contains(profile.id) ? .on : .off
-            menu.addItem(item)
+    static func serviceKindBadge(_ kind: TranslationProviderKind) -> String {
+        switch kind {
+        case .appleNative:
+            return L("免费离线")
+        case .openAICompatible, .openAIResponses, .anthropicCompatible, .geminiNative:
+            return "LLM"
+        case .customWebhook:
+            return "Webhook"
+        case .tencent, .baidu, .youdao, .deepl:
+            return L("云翻译")
         }
-        if activeCompareProfiles.count >= 2 {
-            menu.addItem(.separator())
-            let single = NSMenuItem(title: L("切回单引擎模式"), action: #selector(resetSingleEngineMode), keyEquivalent: "")
-            single.target = self
-            menu.addItem(single)
-        }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.height + 3), in: anchor)
     }
 
-    @objc private func toggleCompareProfileItem(_ sender: NSMenuItem) {
+    func showCompareProfilesMenu(anchoredTo anchor: NSView) {
+        MSnipOptionPopover.shared.showMultiSelect(
+            anchoredTo: anchor,
+            dark: ResultWindowChrome.prefersDarkAppearance,
+            headerTitle: L("多引擎并行对照"),
+            headerSubtitle: L("勾选 2–3 个服务同时对比"),
+            maxSelection: 3,
+            itemsProvider: { [weak self] in
+                guard let self else { return [] }
+                let selectedSet = Set(self.compareProfileIDs)
+                return TranslationService.shared.selectableProfiles.map { profile in
+                    MSnipOptionItem(
+                        id: profile.id.uuidString,
+                        title: profile.displayName,
+                        subtitle: Self.serviceKindBadge(profile.kind),
+                        isSelected: selectedSet.contains(profile.id)
+                    )
+                }
+            },
+            footerProvider: { [weak self] in
+                guard let self, self.activeCompareProfiles.count >= 2 else { return nil }
+                return MSnipOptionFooterAction(title: L("切回单引擎模式"), symbol: "arrow.uturn.backward") { [weak self] in
+                    self?.resetSingleEngineMode()
+                }
+            },
+            minWidth: 248,
+            maxWidth: 320
+        ) { [weak self] idx, _ in
+            self?.toggleCompareProfile(at: idx)
+        }
+    }
+
+    private func toggleCompareProfile(at index: Int) {
         let enabled = TranslationService.shared.selectableProfiles
-        guard enabled.indices.contains(sender.tag) else { return }
-        let pid = enabled[sender.tag].id
+        guard enabled.indices.contains(index) else { return }
+        let pid = enabled[index].id
         if let idx = compareProfileIDs.firstIndex(of: pid) {
             compareProfileIDs.remove(at: idx)
         } else {
@@ -113,7 +135,7 @@ extension TextTranslateWindowController {
         triggerTranslationIfNonEmpty()
     }
 
-    @objc private func resetSingleEngineMode() {
+    private func resetSingleEngineMode() {
         compareProfileIDs = []
         TranslationService.shared.updateSettings { $0.compareProfileIDs = [] }
         rebuildResultCards()
@@ -416,30 +438,35 @@ extension TextTranslateWindowController {
     }
 
     func showHistoryMenu() {
-        let items = historyItemsProvider?() ?? []
-        let menu = NSMenu()
-        if items.isEmpty {
-            let empty = NSMenuItem(title: L("暂无翻译记录"), action: nil, keyEquivalent: "")
-            empty.isEnabled = false
-            menu.addItem(empty)
-        } else {
-            for (idx, item) in items.prefix(15).enumerated() {
-                let mi = NSMenuItem(title: item.previewLine, action: #selector(pickHistoryItem(_:)), keyEquivalent: "")
-                mi.tag = idx; mi.target = self
-                menu.addItem(mi)
-            }
-            menu.addItem(.separator())
-            let clear = NSMenuItem(title: L("清空翻译历史"), action: #selector(clearHistoryMenu), keyEquivalent: "")
-            clear.target = self
-            menu.addItem(clear)
+        let items = Array((historyItemsProvider?() ?? []).prefix(15))
+        let opts = items.enumerated().map { idx, item in
+            MSnipOptionItem(id: "\(idx)", title: item.previewLine, subtitle: item.providerName)
         }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: historyBtn.bounds.height + 4), in: historyBtn)
+        let footer: MSnipOptionFooterAction? = items.isEmpty ? nil : MSnipOptionFooterAction(
+            title: L("清空翻译历史"),
+            symbol: "trash",
+            isDestructive: true
+        ) { [weak self] in
+            self?.onClearHistory?()
+        }
+        MSnipOptionPopover.shared.showSingleSelect(
+            anchoredTo: historyBtn,
+            dark: ResultWindowChrome.prefersDarkAppearance,
+            headerTitle: L("翻译历史"),
+            items: opts,
+            emptyMessage: L("暂无翻译记录"),
+            footer: footer,
+            minWidth: 260,
+            maxWidth: 340
+        ) { [weak self] idx, _ in
+            self?.applyHistoryItem(at: idx)
+        }
     }
 
-    @objc private func pickHistoryItem(_ sender: NSMenuItem) {
+    private func applyHistoryItem(at index: Int) {
         let items = historyItemsProvider?() ?? []
-        guard items.indices.contains(sender.tag) else { return }
-        let entry = items[sender.tag]
+        guard items.indices.contains(index) else { return }
+        let entry = items[index]
         selectedSourceLang = entry.sourceLang
         selectedTargetLang = entry.targetLang
         sourceLangPill.customDisplayTitle = entry.sourceLang.shortDisplayName
@@ -455,8 +482,6 @@ extension TextTranslateWindowController {
         }
         updateSourceMetaAndPlaceholder(autoResize: true)
     }
-
-    @objc private func clearHistoryMenu() { onClearHistory?() }
 
     // MARK: - Helpers
 

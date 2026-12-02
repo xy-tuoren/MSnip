@@ -191,6 +191,7 @@ extension MSnipUITheme {
 /// 清爽浅色白底自定义下拉胶囊选择器（替代生硬的系统旧式 `NSPopUpButton`）
 final class LightDropdownPill: NSView {
     var items: [String] = [] { didSet { needsDisplay = true } }
+    var itemSubtitles: [String] = [] { didSet { needsDisplay = true } }
     var selectedIndex: Int = 0 { didSet { needsDisplay = true } }
     var customDisplayTitle: String? { didSet { needsDisplay = true } }
     var symbolName: String? { didSet { needsDisplay = true } }
@@ -267,22 +268,24 @@ final class LightDropdownPill: NSView {
             return
         }
         guard !items.isEmpty else { return }
-        let menu = NSMenu()
-        for (idx, title) in items.enumerated() {
-            let item = NSMenuItem(title: title, action: #selector(handlePick(_:)), keyEquivalent: "")
-            item.tag = idx
-            item.state = (idx == selectedIndex) ? .on : .off
-            item.target = self
-            menu.addItem(item)
+        let opts = items.enumerated().map { idx, title in
+            MSnipOptionItem(
+                id: "\(idx)",
+                title: title,
+                subtitle: itemSubtitles.indices.contains(idx) ? itemSubtitles[idx] : nil,
+                isSelected: customDisplayTitle == nil && idx == selectedIndex
+            )
         }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.height + 3), in: self)
-    }
-
-    @objc private func handlePick(_ sender: NSMenuItem) {
-        let idx = sender.tag
-        guard items.indices.contains(idx) else { return }
-        selectedIndex = idx
-        onSelect?(idx)
+        MSnipOptionPopover.shared.showSingleSelect(
+            anchoredTo: self,
+            dark: ResultWindowChrome.prefersDarkAppearance,
+            items: opts,
+            minWidth: max(168, bounds.width)
+        ) { [weak self] idx, _ in
+            guard let self, self.items.indices.contains(idx) else { return }
+            self.selectedIndex = idx
+            self.onSelect?(idx)
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {

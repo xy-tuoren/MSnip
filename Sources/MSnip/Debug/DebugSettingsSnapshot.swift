@@ -295,6 +295,39 @@ enum DebugSettingsSnapshot {
         LanguagePickerPopover.shared.showSource(anchoredTo: anchor, current: .auto, dark: true, onPick: { _ in })
         render(LanguagePickerPopover.shared.debugContentView, "source-language")
 
+        MSnipOptionPopover.shared.showMultiSelect(
+            anchoredTo: anchor,
+            dark: true,
+            headerTitle: L("多引擎并行对照"),
+            headerSubtitle: L("勾选 2–3 个服务同时对比"),
+            maxSelection: 3,
+            itemsProvider: {
+                [
+                    MSnipOptionItem(id: "apple", title: L("Apple 离线翻译"), subtitle: L("免费离线"), isSelected: true),
+                    MSnipOptionItem(id: "llm", title: "DeepSeek Chat", subtitle: "LLM", isSelected: true),
+                    MSnipOptionItem(id: "cloud", title: L("腾讯云翻译"), subtitle: L("云翻译"), isSelected: false)
+                ]
+            },
+            footerProvider: {
+                MSnipOptionFooterAction(title: L("切回单引擎模式"), symbol: "arrow.uturn.backward") {}
+            },
+            onToggle: { _, _ in }
+        )
+        render(MSnipOptionPopover.shared.debugContentView, "option-compare")
+
+        MSnipOptionPopover.shared.showSingleSelect(
+            anchoredTo: anchor,
+            dark: true,
+            items: [
+                MSnipOptionItem(id: "apple", title: L("Apple 离线翻译"), subtitle: L("免费离线"), isSelected: true),
+                MSnipOptionItem(id: "llm", title: "DeepSeek Chat", subtitle: "LLM", isSelected: false),
+                MSnipOptionItem(id: "cloud", title: L("腾讯云翻译"), subtitle: L("云翻译"), isSelected: false)
+            ],
+            onSelect: { _, _ in }
+        )
+        render(MSnipOptionPopover.shared.debugContentView, "option-single")
+        MSnipOptionPopover.shared.closeIfShown()
+
         ProviderAddAndPresetPopover.shared.showAddService(anchoredTo: anchor, onCreate: { _ in })
         render(ProviderAddAndPresetPopover.shared.debugContentView, "add-service")
         ProviderAddAndPresetPopover.shared.showLLMPresetPicker(anchoredTo: anchor, currentEndpoint: "", onPick: { _ in })

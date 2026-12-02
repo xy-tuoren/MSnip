@@ -257,6 +257,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
     func closeWindow() {
         FloatingTooltipHUD.hideAll()
         LanguagePickerPopover.shared.closeIfShown()
+        MSnipOptionPopover.shared.closeIfShown()
         window?.close()
     }
 
@@ -293,6 +294,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
                 guard let self, !self.isPinned, !self.isSuppressingAutoClose,
                       let win = self.window, win.isVisible, !win.isKeyWindow,
                       !LanguagePickerPopover.shared.isShown,
+                      !MSnipOptionPopover.shared.isShown,
                       NSApp.keyWindow == nil else { return }
                 self.closeWindow()
             }
@@ -309,6 +311,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         pendingAutoCloseWork?.cancel(); pendingAutoCloseWork = nil
         copyFeedbackWork?.cancel(); copyFeedbackWork = nil
         LanguagePickerPopover.shared.closeIfShown()
+        MSnipOptionPopover.shared.closeIfShown()
         if let f = window?.frame, userManuallyResized || isPinned {
             ResultWindowKind.textTranslate.saveFrame(f)
         }

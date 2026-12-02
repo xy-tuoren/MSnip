@@ -267,6 +267,7 @@ extension OCRResultController {
         let cfg = TranslationService.shared.settings
         let enabled = TranslationService.shared.selectableProfiles
         enginePill.items = enabled.map(\.displayName)
+        enginePill.itemSubtitles = enabled.map { TextTranslateWindowController.serviceKindBadge($0.kind) }
         let activeID = selectedEngineID ?? cfg.activeProfileID
         if let idx = enabled.firstIndex(where: { $0.id == activeID }) {
             enginePill.selectedIndex = idx

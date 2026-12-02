@@ -286,7 +286,7 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
     }
 
     func switchTab(_ tab: SettingsTab) {
-        HotKeyConflictPopover.shared.closeIfShown(); ProviderAddAndPresetPopover.shared.closeIfShown()
+        HotKeyConflictPopover.shared.closeIfShown(); ProviderAddAndPresetPopover.shared.closeIfShown(); MSnipOptionPopover.shared.closeIfShown()
         stopLiveHotKeyProbe(restoreHotKeys: true)
         cancelInlineHotKeyRecording(restoreHotKeys: true)
         flushActiveSettingsPage()
@@ -347,7 +347,7 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
     func windowWillClose(_ notification: Notification) {
         activeTestTask?.cancel(); activeFetchModelsTask?.cancel(); ocrLatex.ocrTestTask?.cancel(); ocrLatex.latexTestTask?.cancel()
         testBtn?.isEnabled = true; fetchModelsBtn?.isEnabled = true; ocrLatex.ocrTestBtn?.isEnabled = true; ocrLatex.latexTestBtn?.isEnabled = true
-        HotKeyConflictPopover.shared.closeIfShown(); ProviderAddAndPresetPopover.shared.closeIfShown()
+        HotKeyConflictPopover.shared.closeIfShown(); ProviderAddAndPresetPopover.shared.closeIfShown(); MSnipOptionPopover.shared.closeIfShown()
         stopLiveHotKeyProbe(restoreHotKeys: true)
         cancelInlineHotKeyRecording(restoreHotKeys: true)
         flushActiveSettingsPage()

@@ -330,27 +330,25 @@ extension TranslationSettingsWindow {
     }
 
     private func presentFetchedModelsMenu(_ models: [String], currentModel: String) {
-        let menu = NSMenu()
-        let limit = 60
-        for id in models.prefix(limit) {
-            let item = NSMenuItem(title: id, action: #selector(onPickedFetchedModel(_:)), keyEquivalent: "")
-            item.representedObject = id
-            item.state = (id == currentModel) ? .on : .off
-            item.target = self
-            menu.addItem(item)
+        let opts = models.map { id in
+            MSnipOptionItem(id: id, title: id, isSelected: id == currentModel)
         }
-        if models.count > limit {
-            menu.addItem(.separator())
-            let more = NSMenuItem(title: L("共 %@ 个模型（已显示前 %@ 项，其余可直接输入）", models.count, limit), action: nil, keyEquivalent: "")
-            more.isEnabled = false
-            menu.addItem(more)
+        MSnipOptionPopover.shared.showSingleSelect(
+            anchoredTo: modelInputBox,
+            dark: GeekTheme.isDark,
+            headerTitle: L("可用模型 (%@)", models.count),
+            items: opts,
+            searchable: models.count > 8,
+            searchPlaceholder: L("搜索模型名称…"),
+            minWidth: max(260, modelInputBox.bounds.width),
+            maxWidth: 380
+        ) { [weak self] _, picked in
+            self?.applyFetchedModel(picked.id)
         }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: modelInputBox.bounds.height + 3), in: modelInputBox)
     }
 
-    @objc private func onPickedFetchedModel(_ sender: NSMenuItem) {
-        guard let modelID = sender.representedObject as? String,
-              draft.profiles.indices.contains(selectedIndex) else { return }
+    private func applyFetchedModel(_ modelID: String) {
+        guard draft.profiles.indices.contains(selectedIndex) else { return }
         modelField.stringValue = modelID
         commitCurrentFormEdits()
         persistDraft()

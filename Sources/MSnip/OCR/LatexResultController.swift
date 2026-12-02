@@ -197,6 +197,7 @@ final class LatexResultController: NSObject, NSWindowDelegate, NSTextViewDelegat
     }
 
     func windowWillClose(_ notification: Notification) {
+        MSnipOptionPopover.shared.closeIfShown()
         if let f = window?.frame { ResultWindowKind.latex.saveFrame(f) }
         recognitionTask?.cancel()
         recognitionTask = nil

@@ -446,7 +446,8 @@
 "%@ · 已启用" = "%@ · Enabled";
 "正在拉取服务端模型列表…" = "Fetching the model list…";
 "✓ 已拉取 %@ 个可用模型，请选择" = "✓ Found %@ model(s). Pick one";
-"共 %@ 个模型（已显示前 %@ 项，其余可直接输入）" = "%@ models (showing the first %@; type any other name)";
+"可用模型 (%@)" = "Available Models (%@)";
+"搜索模型名称…" = "Search model name…";
 "✓ 已选择模型：%@" = "✓ Model selected: %@";
 
 /* Translation/TranslationSettingsWindow.swift */
@@ -1595,8 +1596,11 @@
 "切换当前翻译引擎（点击右侧图标可勾选多引擎并行对照）" = "Switch translation service (click the icon on the right for side-by-side multi-engine comparison)";
 "多引擎并行对照：勾选 2–3 个已启用服务同屏对比结果" = "Compare 2–3 enabled services side by side";
 "多引擎并行对照" = "Parallel Comparison";
-"多引擎并行对照（勾选 2–3 个同时对比）" = "Parallel Comparison (pick 2–3 services)";
+"勾选 2–3 个服务同时对比" = "Pick 2–3 services to compare";
 "切回单引擎模式" = "Switch Back to Single Service";
+"暂无可用选项" = "No options available";
+"搜索…" = "Search…";
+"没有匹配的选项" = "No matching options";
 "并行 · %@ 引擎" = "Parallel · %@";
 "翻译" = "Translate";
 "润色" = "Polish";

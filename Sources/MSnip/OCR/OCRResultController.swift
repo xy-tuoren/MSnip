@@ -330,6 +330,8 @@ final class OCRResultController: NSObject, NSWindowDelegate, NSTextViewDelegate,
     }
 
     func windowWillClose(_ notification: Notification) {
+        LanguagePickerPopover.shared.closeIfShown()
+        MSnipOptionPopover.shared.closeIfShown()
         if let f = window?.frame { ResultWindowKind.ocr.saveFrame(f) }
         requestToken &+= 1
         translationTask?.cancel(); translationTask = nil; visionOCRTask?.cancel(); visionOCRTask = nil
