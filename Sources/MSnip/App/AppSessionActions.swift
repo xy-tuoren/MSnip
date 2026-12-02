@@ -41,6 +41,24 @@ extension AppController {
         return c
     }
 
+    func makeTextTranslateController() -> TextTranslateWindowController {
+        let c = TextTranslateWindowController()
+        c.editorFontSize = textTranslateFontSize
+        c.onFontSizeChanged = { [weak self] sz in self?.textTranslateFontSize = sz }
+        c.historyItemsProvider = { [weak self] in self?.textTranslationHistory.items ?? [] }
+        c.onRecordHistory = { [weak self] item in self?.textTranslationHistory.record(item) }
+        c.onClearHistory = { [weak self] in self?.textTranslationHistory.clear() }
+        c.onOpenSettings = { [weak self] in
+            self?.textTranslateSlot.loaded?.window?.level = .normal
+            self?.translationSettings.show(tab: .translation)
+        }
+        c.onOpenAccessibilityGuide = { [weak self] in
+            self?.textTranslateSlot.loaded?.window?.level = .normal
+            self?.permissionGuide.show(opening: .accessibility)
+        }
+        return c
+    }
+
     func makePermissionGuide() -> PermissionGuideController {
         let g = PermissionGuideController()
         g.onPermissionChanged = { [weak self] in
@@ -216,8 +234,9 @@ extension AppController {
         case .pin:        handlePinHotKey()
         case .ocr:        startQuickOCR()
         case .silentOCR:  beginCaptureSession(mode: .quickSilentOCR)
-        case .translate:  startQuickTranslate()
-        case .long:       startQuickLongShot()
+        case .translate:      startQuickTranslate()
+        case .textTranslate:  startTextTranslate()
+        case .long:           startQuickLongShot()
         case .record:     startQuickRecord()
         case .latex:      startQuickLatex()
         case .shelf:      toggleTopShelf()
@@ -269,6 +288,7 @@ extension AppController {
         case .pin:               handlePinHotKey()
         case .ocr:               startQuickOCR()
         case .translate:         startQuickTranslate()
+        case .textTranslate:     startTextTranslate()
         case .longShot:          startQuickLongShot()
         case .record:            startQuickRecord()
         case .delayedCapture:    startDefaultDelayedCapture()
@@ -294,6 +314,42 @@ extension AppController {
     }
 
     @objc func startQuickTranslate(_ sender: Any? = nil) { beginCaptureSession(mode: .quickTranslate, fromMenuClick: sender is NSMenuItem) }
+
+    /// 划词 / 输入二合一纯文本翻译入口：前台应用有选中文字时自动取词直翻，无选中时呼出输入翻译小窗
+    @objc func startTextTranslate(_ sender: Any? = nil) {
+        let fromMenu = (sender is NSMenuItem)
+        let capturedFrontApp = SelectionTextGrabber.currentExternalFrontmostApp()
+        let anchorPoint = NSEvent.mouseLocation
+        if isStatusMenuOpen || fromMenu {
+            runAfterStatusMenuDismissed(fromMenuClick: fromMenu) { [weak self] in
+                self?.launchTextTranslate(frontApp: capturedFrontApp, anchorPoint: anchorPoint, allowToggleClose: false)
+            }
+            return
+        }
+        launchTextTranslate(frontApp: capturedFrontApp, anchorPoint: anchorPoint, allowToggleClose: true)
+    }
+
+    private func launchTextTranslate(frontApp: NSRunningApplication?, anchorPoint: NSPoint, allowToggleClose: Bool) {
+        guard activeSession == nil, activeLongShot == nil, !isCapturing else { return }
+        if allowToggleClose,
+           let loaded = textTranslateSlot.loaded,
+           loaded.isWindowVisible,
+           loaded.window?.isKeyWindow == true,
+           frontApp == nil {
+            loaded.closeWindow()
+            return
+        }
+        Task { @MainActor [weak self] in
+            let grab = await SelectionTextGrabber.grabSelection(preferredFrontApp: frontApp)
+            guard let self, self.activeSession == nil, self.activeLongShot == nil, !self.isCapturing else { return }
+            self.textTranslateController.present(
+                initialText: grab.text,
+                sourceApp: grab.sourceApp,
+                needsAccessibilityHint: grab.needsAccessibilityHint,
+                anchorPoint: anchorPoint
+            )
+        }
+    }
     @objc func startQuickLongShot(_ sender: Any? = nil) { beginCaptureSession(mode: .quickLongShot, fromMenuClick: sender is NSMenuItem) }
     @objc func startQuickRecord(_ sender: Any? = nil) { beginCaptureSession(mode: .quickRecord, fromMenuClick: sender is NSMenuItem) }
     @objc func startQuickLatex(_ sender: Any? = nil) { beginCaptureSession(mode: .quickLatex, fromMenuClick: sender is NSMenuItem) }

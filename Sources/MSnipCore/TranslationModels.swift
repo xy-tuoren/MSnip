@@ -75,6 +75,14 @@ public struct TranslationTargetLang: RawRepresentable, Codable, Equatable, Hasha
         return rawValue
     }
 
+    /// 紧凑展示名（供浮窗顶部空间受限的语种切换胶囊使用，避免长文案被截断）
+    public var shortDisplayName: String {
+        if rawValue == "auto_zh_en" { return L("自动互译") }
+        if let custom = customText { return custom }
+        if let entry = TranslationLanguageCatalog.entry(for: rawValue) { return entry.localizedName }
+        return rawValue
+    }
+
     public var promptLanguageName: String {
         if rawValue == "auto_zh_en" { return "Simplified Chinese" }
         if let custom = customText { return custom }
@@ -92,6 +100,22 @@ public struct TranslationTargetLang: RawRepresentable, Codable, Equatable, Hasha
 
     /// 根据输入文本自动推断源语种与实际目标语种（处理 `.autoZhEn` 双向智能互译）
     public static func resolve(target: TranslationTargetLang, sampleText: String) -> (sourceApple: String, concreteTarget: TranslationTargetLang) {
+        resolve(source: .auto, target: target, sampleText: sampleText)
+    }
+
+    /// 支持手动指定源语种的解析：指定源语种时优先尊重用户选择，仅在目标为 `.autoZhEn` 时决定中/英方向
+    public static func resolve(
+        source: TranslationSourceLang,
+        target: TranslationTargetLang,
+        sampleText: String
+    ) -> (sourceApple: String, concreteTarget: TranslationTargetLang) {
+        if let explicitSource = source.appleIdentifier {
+            if target == .autoZhEn {
+                let resolvedTarget: TranslationTargetLang = explicitSource.hasPrefix("zh") ? .en : .zhHans
+                return (explicitSource, resolvedTarget)
+            }
+            return (explicitSource, target)
+        }
         var hanCount = 0, kanaCount = 0, hangulCount = 0, alphaCount = 0
         for scalar in sampleText.unicodeScalars {
             let v = scalar.value
@@ -164,6 +188,102 @@ public struct TranslationTargetLang: RawRepresentable, Codable, Equatable, Hasha
             }
         }
         return hasASCIILetter
+    }
+}
+
+/// 翻译源语种：默认 `.auto`（自动检测），也可手动指定任意标准语种以消除短词/日汉字/小语种误判
+public struct TranslationSourceLang: RawRepresentable, Codable, Equatable, Hashable, Sendable {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.rawValue = trimmed.isEmpty ? "auto" : trimmed
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        let str = (try? c.decode(String.self)) ?? "auto"
+        self.init(rawValue: str)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+
+    public static let auto   = TranslationSourceLang(rawValue: "auto")
+    public static let zhHans = TranslationSourceLang(rawValue: "zh-Hans")
+    public static let zhHant = TranslationSourceLang(rawValue: "zh-Hant")
+    public static let en     = TranslationSourceLang(rawValue: "en")
+    public static let ja     = TranslationSourceLang(rawValue: "ja")
+    public static let ko     = TranslationSourceLang(rawValue: "ko")
+    public static let fr     = TranslationSourceLang(rawValue: "fr")
+    public static let de     = TranslationSourceLang(rawValue: "de")
+    public static let es     = TranslationSourceLang(rawValue: "es")
+    public static let ru     = TranslationSourceLang(rawValue: "ru")
+
+    public static func language(_ code: String) -> TranslationSourceLang {
+        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty || trimmed == "auto" ? .auto : TranslationSourceLang(rawValue: trimmed)
+    }
+
+    public var isAuto: Bool { rawValue == "auto" }
+
+    public var displayName: String {
+        if isAuto { return L("自动检测") }
+        if let entry = TranslationLanguageCatalog.entry(for: rawValue) { return entry.displayTitle }
+        return rawValue
+    }
+
+    public var shortDisplayName: String {
+        if isAuto { return L("自动检测") }
+        if let entry = TranslationLanguageCatalog.entry(for: rawValue) { return entry.localizedName }
+        return rawValue
+    }
+
+    public var promptLanguageName: String? {
+        guard !isAuto else { return nil }
+        if let entry = TranslationLanguageCatalog.entry(for: rawValue) {
+            return "\(entry.enName) (\(entry.zhName))"
+        }
+        return rawValue
+    }
+
+    public var appleIdentifier: String? { isAuto ? nil : TranslationLanguageCatalog.appleCode(for: rawValue) }
+    public var baiduCode: String        { isAuto ? "auto" : TranslationLanguageCatalog.baiduCode(for: rawValue) }
+    public var tencentCode: String      { isAuto ? "auto" : TranslationLanguageCatalog.tencentCode(for: rawValue) }
+    public var youdaoCode: String       { isAuto ? "auto" : TranslationLanguageCatalog.youdaoCode(for: rawValue) }
+
+    /// DeepL 官方接口的 `source_lang` 不区分简繁/葡语变体（仅接受 `ZH` / `EN` / `PT` 等主码）
+    public var deeplSourceCode: String? {
+        guard !isAuto else { return nil }
+        switch rawValue {
+        case "zh-Hans", "zh-Hant", "yue", "wyw": return "ZH"
+        case "en": return "EN"
+        case "pt": return "PT"
+        default: return (rawValue.components(separatedBy: "-").first ?? "EN").uppercased()
+        }
+    }
+
+    public var deeplXSourceCode: String { deeplSourceCode ?? "auto" }
+}
+
+/// 源语种与目标语种一键互换（处理自动检测、自动互译与自定义目标边界）
+public enum TranslationLanguageSwap {
+    public static func swap(
+        source: TranslationSourceLang,
+        target: TranslationTargetLang,
+        sampleText: String
+    ) -> (source: TranslationSourceLang, target: TranslationTargetLang)? {
+        guard !target.isCustom else { return nil }
+        let resolved = TranslationTargetLang.resolve(source: source, target: target, sampleText: sampleText)
+        let effSourceCode = source.isAuto ? resolved.sourceApple : source.rawValue
+        let effTargetCode = (target == .autoZhEn) ? resolved.concreteTarget.rawValue : target.rawValue
+        if effSourceCode == effTargetCode {
+            let flipped = effTargetCode.hasPrefix("zh") ? "en" : "zh-Hans"
+            return (.language(effTargetCode), .language(flipped))
+        }
+        return (.language(effTargetCode), .language(effSourceCode))
     }
 }
 

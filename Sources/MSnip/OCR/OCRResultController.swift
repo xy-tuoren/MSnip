@@ -78,7 +78,8 @@ final class OCRResultController: NSObject, NSWindowDelegate, NSTextViewDelegate,
     var textView: NSTextView!
 
     // 流式翻译分栏控件
-    var transControlStrip: NSView!; var transHeaderLabel: NSTextField!
+    var transControlStrip: NSView!
+    var sourceLangPill: LightDropdownPill!; var swapLangBtn: OCRPillButton!
     var enginePill: LightDropdownPill!; var targetLangPill: LightDropdownPill!
     var retranslateBtn: OCRPillButton!; var transConfigBtn: OCRPillButton!
     var transScrollView: NSScrollView!; var transTextView: NSTextView!
@@ -90,7 +91,7 @@ final class OCRResultController: NSObject, NSWindowDelegate, NSTextViewDelegate,
     var currentOutput: OCRRecognitionOutput?; var layoutMode: OCRLayoutMode = .preserveLines
     var exactCodeMode: Bool = false; var isTranslationActive: Bool = false; var lastTranslationFailed: Bool = false
     var selectedOCREngine: OCREngineKind = .appleVision; var rawNonAppleText: String?; var nonAppleQRPayloads: [String] = []
-    var selectedEngineID: UUID?; var selectedTargetLang: TranslationTargetLang?
+    var selectedEngineID: UUID?; var selectedSourceLang: TranslationSourceLang?; var selectedTargetLang: TranslationTargetLang?
     var lastTranslatedSignature: String?
     var translationTask: Task<Void, Never>?; var visionOCRTask: Task<Void, Never>?
     nonisolated(unsafe) var ocrConfigObserver: NSObjectProtocol?; nonisolated(unsafe) var appearanceObserver: NSObjectProtocol?; var userEditedManually = false
@@ -110,7 +111,7 @@ final class OCRResultController: NSObject, NSWindowDelegate, NSTextViewDelegate,
         self.currentCGImage = cgImage; self.currentScale = max(1.0, scaleFactor); self.currentScreen = screen
         self.currentOutput = nil; self.rawNonAppleText = nil; self.nonAppleQRPayloads = []
         self.userEditedManually = false; self.isTranslationActive = autoTranslate; self.lastTranslationFailed = false
-        self.selectedEngineID = seed?.preTranslatedEngineID; self.selectedTargetLang = seed?.preTranslatedTargetLang
+        self.selectedEngineID = seed?.preTranslatedEngineID; self.selectedSourceLang = nil; self.selectedTargetLang = seed?.preTranslatedTargetLang
         self.lastTranslatedSignature = nil
         self.selectedOCREngine = seed?.nonAppleEngine ?? OCRRecognitionConfig.load().engineKind
         if autoTranslate { self.layoutMode = .mergeParagraphs }
@@ -604,16 +605,19 @@ extension OCRResultController {
             transScrollView.frame = NSRect(x: 8, y: 8, width: rightW - 16, height: dstH - 4)
 
             let sw = transControlStrip.bounds.width
-            transHeaderLabel.sizeToFit()
-            transHeaderLabel.frame.origin = NSPoint(x: 10, y: GeekTheme.snap((stripH - transHeaderLabel.frame.height) * 0.5))
             let cfgSz = transConfigBtn.intrinsicContentSize
             transConfigBtn.frame = NSRect(x: sw - cfgSz.width - 4, y: 4, width: cfgSz.width, height: 28)
             let rtSz = retranslateBtn.intrinsicContentSize
-            retranslateBtn.frame = NSRect(x: transConfigBtn.frame.minX - rtSz.width - 5, y: 4, width: rtSz.width, height: 28)
-            let popSpan = max(110, retranslateBtn.frame.minX - transHeaderLabel.frame.maxX - 16)
-            let engW = round(popSpan * 0.50), langW = popSpan - engW - 6
-            enginePill.frame = NSRect(x: transHeaderLabel.frame.maxX + 8, y: 4, width: engW, height: 28)
-            targetLangPill.frame = NSRect(x: enginePill.frame.maxX + 6, y: 4, width: langW, height: 28)
+            retranslateBtn.frame = NSRect(x: transConfigBtn.frame.minX - rtSz.width - 4, y: 4, width: rtSz.width, height: 28)
+            let swapW: CGFloat = 26, gap: CGFloat = 4
+            let popSpan = max(160, retranslateBtn.frame.minX - 6 - swapW - gap * 4)
+            let srcW = round(popSpan * 0.30)
+            let dstW = round(popSpan * 0.35)
+            let engW = popSpan - srcW - dstW
+            sourceLangPill.frame = NSRect(x: 6, y: 4, width: srcW, height: 28)
+            swapLangBtn.frame = NSRect(x: sourceLangPill.frame.maxX + gap, y: 4, width: swapW, height: 28)
+            targetLangPill.frame = NSRect(x: swapLangBtn.frame.maxX + gap, y: 4, width: dstW, height: 28)
+            enginePill.frame = NSRect(x: targetLangPill.frame.maxX + gap, y: 4, width: engW, height: 28)
             transTextView.frame.size.width = transScrollView.contentSize.width
         } else {
             transControlStrip.isHidden = true; transScrollView.isHidden = true

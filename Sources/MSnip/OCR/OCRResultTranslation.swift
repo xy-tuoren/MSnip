@@ -167,11 +167,40 @@ extension OCRResultController {
         strip.layer?.borderWidth = 1.0
         strip.layer?.borderColor = MSnipUITheme.borderHairline.cgColor
 
-        let badge = NSTextField(labelWithString: L("实时译文"))
-        badge.font = .systemFont(ofSize: 11.5, weight: .semibold)
-        badge.textColor = ResultTheme.accent
-        strip.addSubview(badge)
-        self.transHeaderLabel = badge
+        let srcPill = LightDropdownPill()
+        srcPill.customDisplayTitle = TranslationService.shared.settings.sourceLang.shortDisplayName
+        srcPill.toolTip = L("选择源语种（默认自动检测；手动指定可避免短词误判）")
+        srcPill.onCustomClick = { [weak self] anchor in
+            guard let self else { return }
+            let cur = self.selectedSourceLang ?? TranslationService.shared.settings.sourceLang
+            LanguagePickerPopover.shared.showSource(anchoredTo: anchor, current: cur, dark: ResultWindowChrome.prefersDarkAppearance) { [weak self] picked in
+                guard let self else { return }
+                self.selectedSourceLang = picked
+                self.sourceLangPill?.customDisplayTitle = picked.shortDisplayName
+                TranslationService.shared.updateSettings { $0.sourceLang = picked }
+                self.triggerStreamingTranslation()
+            }
+        }
+        strip.addSubview(srcPill)
+        self.sourceLangPill = srcPill
+
+        let swapBtn = OCRPillButton(title: "", symbol: "arrow.left.arrow.right")
+        swapBtn.toolTip = L("互换源语种与目标语种")
+        swapBtn.onClick = { [weak self] in
+            guard let self else { return }
+            let cfg = TranslationService.shared.settings
+            let curSrc = self.selectedSourceLang ?? cfg.sourceLang
+            let curDst = self.selectedTargetLang ?? cfg.targetLang
+            guard let swapped = TranslationLanguageSwap.swap(source: curSrc, target: curDst, sampleText: self.textView?.string ?? "") else { return }
+            self.selectedSourceLang = swapped.source
+            self.selectedTargetLang = swapped.target
+            self.sourceLangPill?.customDisplayTitle = swapped.source.shortDisplayName
+            self.targetLangPill?.customDisplayTitle = swapped.target.shortDisplayName
+            TranslationService.shared.updateSettings { $0.sourceLang = swapped.source; $0.targetLang = swapped.target }
+            self.triggerStreamingTranslation()
+        }
+        strip.addSubview(swapBtn)
+        self.swapLangBtn = swapBtn
 
         let engPill = LightDropdownPill(symbol: "cpu")
         engPill.onSelect = { [weak self] idx in
@@ -186,15 +215,16 @@ extension OCRResultController {
         strip.addSubview(engPill)
         self.enginePill = engPill
 
-        let langPill = LightDropdownPill(symbol: "globe")
-        langPill.customDisplayTitle = TranslationService.shared.settings.targetLang.displayName
+        let langPill = LightDropdownPill()
+        langPill.customDisplayTitle = TranslationService.shared.settings.targetLang.shortDisplayName
+        langPill.toolTip = L("选择目标语种或输入自定义风格")
         langPill.onCustomClick = { [weak self] anchor in
             guard let self else { return }
             let cur = self.selectedTargetLang ?? TranslationService.shared.settings.targetLang
             LanguagePickerPopover.shared.show(anchoredTo: anchor, current: cur, dark: ResultWindowChrome.prefersDarkAppearance) { [weak self] picked in
                 guard let self else { return }
                 self.selectedTargetLang = picked
-                self.targetLangPill?.customDisplayTitle = picked.displayName
+                self.targetLangPill?.customDisplayTitle = picked.shortDisplayName
                 TranslationService.shared.updateSettings { $0.targetLang = picked }
                 self.triggerStreamingTranslation()
             }
@@ -202,12 +232,13 @@ extension OCRResultController {
         strip.addSubview(langPill)
         self.targetLangPill = langPill
 
-        let rtBtn = OCRPillButton(title: L("重译"), symbol: "arrow.clockwise")
+        let rtBtn = OCRPillButton(title: "", symbol: "arrow.clockwise")
         rtBtn.toolTip = L("按当前原文与所选翻译引擎重新翻译")
         rtBtn.onClick = { [weak self] in self?.triggerStreamingTranslation() }
         strip.addSubview(rtBtn); self.retranslateBtn = rtBtn
 
-        let cfgBtn = OCRPillButton(title: L("接口设置"), symbol: "slider.horizontal.3")
+        let cfgBtn = OCRPillButton(title: "", symbol: "slider.horizontal.3")
+        cfgBtn.toolTip = L("接口设置")
         cfgBtn.onClick = { [weak self] in self?.onOpenSettings?() }
         strip.addSubview(cfgBtn); self.transConfigBtn = cfgBtn
 
@@ -243,16 +274,20 @@ extension OCRResultController {
             enginePill.selectedIndex = 0
         }
 
+        let source = selectedSourceLang ?? cfg.sourceLang
+        sourceLangPill?.customDisplayTitle = source.shortDisplayName
+
         let target = selectedTargetLang ?? cfg.targetLang
-        targetLangPill.customDisplayTitle = target.displayName
+        targetLangPill.customDisplayTitle = target.shortDisplayName
     }
 
     func currentTranslationSignature() -> String {
         let source = textView?.string.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let cfg = TranslationService.shared.settings
         let eng = (selectedEngineID ?? cfg.resolvedActiveProfile?.id)?.uuidString ?? "auto"
+        let srcLang = (selectedSourceLang ?? cfg.sourceLang).rawValue
         let lang = (selectedTargetLang ?? cfg.targetLang).rawValue
-        return "\(eng)|\(lang)|\(source)"
+        return "\(eng)|\(srcLang)|\(lang)|\(source)"
     }
 
     func toggleTranslationPane() {
@@ -288,13 +323,13 @@ extension OCRResultController {
         statusBadgeLabel.stringValue = L("正在请求翻译…"); statusBadgeLabel.textColor = MSnipUITheme.accent
         relayoutContent()
 
-        let hostWin = self.window; let engID = self.selectedEngineID; let lang = self.selectedTargetLang
+        let hostWin = self.window; let engID = self.selectedEngineID; let srcLang = self.selectedSourceLang; let lang = self.selectedTargetLang
 
         translationTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 let res = try await TranslationService.shared.translateDocument(
-                    text: source, targetOverride: lang, profileOverrideID: engID, hostWindow: hostWin,
+                    text: source, sourceOverride: srcLang, targetOverride: lang, profileOverrideID: engID, hostWindow: hostWin,
                     onStreamChunk: { [weak self] partial in
                         guard let self, self.translationToken == tToken else { return }
                         self.transTextView.string = partial

@@ -43,9 +43,10 @@ final class TranslationService {
         settings.profiles.filter { $0.isEnabled }
     }
 
-    /// 流式/整段文本翻译（供双栏对照窗使用，主引擎报错时自动无缝切换备选引擎）
+    /// 流式/整段文本翻译（供双栏对照窗与轻量文本翻译浮窗使用，主引擎报错时自动无缝切换备选引擎）
     func translateDocument(
         text: String,
+        sourceOverride: TranslationSourceLang? = nil,
         targetOverride: TranslationTargetLang? = nil,
         profileOverrideID: UUID? = nil,
         hostWindow: NSWindow? = nil,
@@ -56,6 +57,7 @@ final class TranslationService {
             return RunResult(translatedText: "", providerName: "", usedFallback: false, elapsedMs: 0)
         }
 
+        let source = sourceOverride ?? settings.sourceLang
         let target = targetOverride ?? settings.targetLang
         let primary = resolveProfile(preferredID: profileOverrideID)
         let t0 = ProcessInfo.processInfo.systemUptime
@@ -63,13 +65,14 @@ final class TranslationService {
         do {
             let out = try await runSingleDocument(
                 text: trimmed,
+                source: source,
                 target: target,
                 profile: primary,
                 hostWindow: hostWindow,
                 onStreamChunk: onStreamChunk
             )
             let ms = Int(((ProcessInfo.processInfo.systemUptime - t0) * 1000).rounded())
-            return RunResult(translatedText: out, providerName: primary.name, usedFallback: false, elapsedMs: ms)
+            return RunResult(translatedText: out, providerName: primary.displayName, usedFallback: false, elapsedMs: ms)
         } catch let primaryError {
             if Task.isCancelled || primaryError is CancellationError || (primaryError as? URLError)?.code == .cancelled {
                 throw primaryError
@@ -79,6 +82,7 @@ final class TranslationService {
                 do {
                     let out = try await runSingleDocument(
                         text: trimmed,
+                        source: source,
                         target: target,
                         profile: fb,
                         hostWindow: hostWindow,
@@ -103,14 +107,16 @@ final class TranslationService {
     /// 多行对齐批量翻译（供截图页内原位覆盖翻译 `OverlayInPlaceTranslate` 使用）
     func translateBatchLines(
         lines: [String],
+        sourceOverride: TranslationSourceLang? = nil,
         targetOverride: TranslationTargetLang? = nil,
         hostWindow: NSWindow? = nil
     ) async throws -> (lines: [String], providerName: String) {
         guard !lines.isEmpty else { return ([], "") }
+        let source = sourceOverride ?? settings.sourceLang
         let target = targetOverride ?? settings.targetLang
         let primary = resolveProfile(preferredID: nil)
         do {
-            let res = try await runBatch(lines: lines, target: target, profile: primary, hostWindow: hostWindow)
+            let res = try await runBatch(lines: lines, source: source, target: target, profile: primary, hostWindow: hostWindow)
             return (res, primary.displayName)
         } catch let primaryError {
             if Task.isCancelled || primaryError is CancellationError || (primaryError as? URLError)?.code == .cancelled {
@@ -119,7 +125,7 @@ final class TranslationService {
             MSnipLog.warning(.translation, "Batch translation provider kind=\(primary.kind.rawValue) failed", error: primaryError)
             if let fb = resolveReadyFallback(excluding: primary.id) {
                 do {
-                    let res = try await runBatch(lines: lines, target: target, profile: fb, hostWindow: hostWindow)
+                    let res = try await runBatch(lines: lines, source: source, target: target, profile: fb, hostWindow: hostWindow)
                     return (res, L("%@ (自动回退)", fb.displayName))
                 } catch let fbError {
                     if Task.isCancelled || fbError is CancellationError || (fbError as? URLError)?.code == .cancelled {
@@ -150,6 +156,7 @@ final class TranslationService {
             let sample = "Screenshot translation is ready."
             let out = try await runSingleDocument(
                 text: sample,
+                source: .en,
                 target: .zhHans,
                 profile: profile,
                 hostWindow: hostWindow,
@@ -171,6 +178,7 @@ final class TranslationService {
 
     private func runSingleDocument(
         text: String,
+        source: TranslationSourceLang,
         target: TranslationTargetLang,
         profile: TranslationProviderProfile,
         hostWindow: NSWindow?,
@@ -181,7 +189,7 @@ final class TranslationService {
             let paragraphs = text.components(separatedBy: "\n")
             let nonEmptyIdx = paragraphs.indices.filter { !paragraphs[$0].trimmingCharacters(in: .whitespaces).isEmpty }
             let inputs = nonEmptyIdx.map { paragraphs[$0] }
-            let translated = try await AppleNativeTranslator.translateBatch(lines: inputs, target: target, hostWindow: hostWindow)
+            let translated = try await AppleNativeTranslator.translateBatch(lines: inputs, source: source, target: target, hostWindow: hostWindow)
             var merged = paragraphs
             for (k, origIdx) in nonEmptyIdx.enumerated() where translated.indices.contains(k) {
                 merged[origIdx] = translated[k]
@@ -192,6 +200,7 @@ final class TranslationService {
         case .openAICompatible, .openAIResponses, .anthropicCompatible, .geminiNative:
             return try await LLMTranslator.translateStream(
                 text: text,
+                source: source,
                 target: target,
                 profile: profile,
                 onChunk: onStreamChunk.map { cb in
@@ -204,7 +213,7 @@ final class TranslationService {
             let nonEmptyIdx = paragraphs.indices.filter { !paragraphs[$0].trimmingCharacters(in: .whitespaces).isEmpty }
             guard !nonEmptyIdx.isEmpty else { onStreamChunk?(""); return "" }
             let inputs = nonEmptyIdx.map { paragraphs[$0] }
-            let translated = try await CloudAPITranslator.translateLines(lines: inputs, target: target, profile: profile)
+            let translated = try await CloudAPITranslator.translateLines(lines: inputs, source: source, target: target, profile: profile)
             var merged = paragraphs
             for (k, origIdx) in nonEmptyIdx.enumerated() where translated.indices.contains(k) {
                 merged[origIdx] = translated[k]
@@ -217,17 +226,18 @@ final class TranslationService {
 
     private func runBatch(
         lines: [String],
+        source: TranslationSourceLang,
         target: TranslationTargetLang,
         profile: TranslationProviderProfile,
         hostWindow: NSWindow?
     ) async throws -> [String] {
         switch profile.kind {
         case .appleNative:
-            return try await AppleNativeTranslator.translateBatch(lines: lines, target: target, hostWindow: hostWindow)
+            return try await AppleNativeTranslator.translateBatch(lines: lines, source: source, target: target, hostWindow: hostWindow)
         case .openAICompatible, .openAIResponses, .anthropicCompatible, .geminiNative:
-            return try await LLMTranslator.translateBatchLines(lines: lines, target: target, profile: profile)
+            return try await LLMTranslator.translateBatchLines(lines: lines, source: source, target: target, profile: profile)
         case .tencent, .baidu, .youdao, .deepl, .customWebhook:
-            return try await CloudAPITranslator.translateLines(lines: lines, target: target, profile: profile)
+            return try await CloudAPITranslator.translateLines(lines: lines, source: source, target: target, profile: profile)
         }
     }
 }

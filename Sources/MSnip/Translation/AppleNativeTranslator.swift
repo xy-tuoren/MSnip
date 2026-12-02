@@ -68,6 +68,7 @@ enum AppleNativeTranslator {
     @MainActor
     static func translateBatch(
         lines: [String],
+        source: TranslationSourceLang = .auto,
         target: TranslationTargetLang,
         hostWindow: NSWindow? = nil
     ) async throws -> [String] {
@@ -75,7 +76,7 @@ enum AppleNativeTranslator {
         #if canImport(Translation)
         if #available(macOS 15.0, *) {
             let combinedSample = lines.joined(separator: "\n")
-            let pair = detectLanguagePair(sample: combinedSample, target: target)
+            let pair = detectLanguagePair(sample: combinedSample, source: source, target: target)
             var srcID = pair.sourceID
             let dstID = pair.targetID
             var srcLang = Locale.Language(identifier: srcID)
@@ -83,8 +84,8 @@ enum AppleNativeTranslator {
 
             let avail = LanguageAvailability()
             var status = await avail.status(from: srcLang, to: dstLang)
-            // 纯 ASCII/代码片段或低置信度拉丁短文本被 NLLanguageRecognizer 误判为未安装的欧洲小语种（如 nl/da）时，优先回落至已安装的 en 模型
-            if status != .installed && srcID != "en" && dstID != "en",
+            // 仅在源语种为自动检测时，纯 ASCII/代码片段或低置信度拉丁短文本被误判为未安装欧洲小语种时回落至已安装的 en 模型
+            if source.isAuto && status != .installed && srcID != "en" && dstID != "en",
                (TranslationTargetLang.isASCIIOnlyLatinText(combinedSample)
                 || (pair.scriptGuess == "en" && pair.confidence < 0.85)) {
                 let enLang = Locale.Language(identifier: "en")
@@ -127,8 +128,15 @@ enum AppleNativeTranslator {
         throw NativeError.unsupportedOS
     }
 
-    private static func detectLanguagePair(sample: String, target: TranslationTargetLang) -> (sourceID: String, targetID: String, scriptGuess: String, confidence: Double) {
-        let resolved = TranslationTargetLang.resolve(target: target, sampleText: sample)
+    private static func detectLanguagePair(
+        sample: String,
+        source: TranslationSourceLang,
+        target: TranslationTargetLang
+    ) -> (sourceID: String, targetID: String, scriptGuess: String, confidence: Double) {
+        let resolved = TranslationTargetLang.resolve(source: source, target: target, sampleText: sample)
+        if let explicitSource = source.appleIdentifier {
+            return (explicitSource, resolved.concreteTarget.appleIdentifier, explicitSource, 1.0)
+        }
         let normalized = TranslationTargetLang.normalizedForLanguageDetection(String(sample.prefix(600)))
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(normalized.isEmpty ? String(sample.prefix(600)) : normalized)

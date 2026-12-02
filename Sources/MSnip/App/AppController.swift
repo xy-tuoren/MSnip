@@ -33,8 +33,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var ocrLayoutMode: OCRLayoutMode = .preserveLines
     var ocrExactCodeMode: Bool = false
     var latexCodeFontSize: CGFloat = 13.5
+    var textTranslateFontSize: CGFloat = 13.5
+    var textTranslationHistory = TextTranslationHistoryRing(maxCount: 30)
     lazy var ocrSlot = OnDemandWindowSlot { [unowned self] in self.makeOCRController() }
     var ocrController: OCRResultController { ocrSlot.value }
+    lazy var textTranslateSlot = OnDemandWindowSlot { [unowned self] in self.makeTextTranslateController() }
+    var textTranslateController: TextTranslateWindowController { textTranslateSlot.value }
     lazy var latexSlot = OnDemandWindowSlot { [unowned self] in self.makeLatexController() }
     var latexController: LatexResultController { latexSlot.value }
     lazy var settingsSlot = OnDemandWindowSlot { [unowned self] in self.makeTranslationSettings() }

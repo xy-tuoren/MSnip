@@ -38,6 +38,7 @@ enum DebugSettingsSnapshot {
         weak var ocrProbe: OCRResultController?
         weak var latexProbe: LatexResultController?
         weak var previewProbe: HistoryPreviewController?
+        weak var textTranslateProbe: TextTranslateWindowController?
         var formFailures: [String] = []
         var accessibilityFailures: [String] = []
         autoreleasepool {
@@ -61,6 +62,15 @@ enum DebugSettingsSnapshot {
             let preview = HistoryPreviewController(); previewProbe = preview
             preview.ensureWindowCreated()
             preview.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+            let textTrans = TextTranslateWindowController(); textTranslateProbe = textTrans
+            textTrans.debugPrepareForAudit()
+            if let root = textTrans.window?.contentView {
+                textTrans.applyWindowTheme(dark: false)
+                writePNG(root, named: "\(suffix)-text-translate-light", to: outDir, background: ResultTheme.canvasBg)
+                textTrans.applyWindowTheme(dark: true)
+                writePNG(root, named: "\(suffix)-text-translate-dark", to: outDir, background: ResultTheme.canvasBg)
+            }
+            textTrans.windowWillClose(Notification(name: NSWindow.willCloseNotification))
         }
         formFailures += auditLongShotDelivery()
         formFailures += auditQuickSaveDelivery()
@@ -74,7 +84,8 @@ enum DebugSettingsSnapshot {
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         let leaked = [("TranslationSettingsWindow", settingsProbe != nil), ("PermissionGuideController", guideProbe != nil),
                       ("CollageStudioController", collageProbe != nil), ("OCRResultController", ocrProbe != nil),
-                      ("LatexResultController", latexProbe != nil), ("HistoryPreviewController", previewProbe != nil)].filter(\.1).map(\.0)
+                      ("LatexResultController", latexProbe != nil), ("HistoryPreviewController", previewProbe != nil),
+                      ("TextTranslateWindowController", textTranslateProbe != nil)].filter(\.1).map(\.0)
         let report = leaked.isEmpty ? "All window controllers were released.\n"
             : leaked.map { "NOT RELEASED: \($0) is still alive after its window was dropped (retain cycle?)" }.joined(separator: "\n") + "\n"
         try? report.write(to: outDir.appendingPathComponent("release-report-\(suffix).txt"), atomically: true, encoding: .utf8)
@@ -278,6 +289,8 @@ enum DebugSettingsSnapshot {
 
         LanguagePickerPopover.shared.show(anchoredTo: anchor, current: .autoZhEn, dark: true, onPick: { _ in })
         render(LanguagePickerPopover.shared.debugContentView, "language")
+        LanguagePickerPopover.shared.showSource(anchoredTo: anchor, current: .auto, dark: true, onPick: { _ in })
+        render(LanguagePickerPopover.shared.debugContentView, "source-language")
 
         ProviderAddAndPresetPopover.shared.showAddService(anchoredTo: anchor, onCreate: { _ in })
         render(ProviderAddAndPresetPopover.shared.debugContentView, "add-service")

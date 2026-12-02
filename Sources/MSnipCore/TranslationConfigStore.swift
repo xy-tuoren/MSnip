@@ -168,24 +168,30 @@ public struct TranslationProviderProfile: Codable, Identifiable, Equatable, Send
 public struct TranslationSettingsConfig: Codable, Equatable, Sendable {
     public var activeProfileID: UUID?
     public var fallbackProfileID: UUID?
+    public var sourceLang: TranslationSourceLang
     public var targetLang: TranslationTargetLang
     public var autoCopyTranslation: Bool
+    public var autoMergeLineBreaks: Bool
     public var preferKeychainStorage: Bool
     public var profiles: [TranslationProviderProfile]
 
     public init(
         activeProfileID: UUID? = nil,
         fallbackProfileID: UUID? = nil,
+        sourceLang: TranslationSourceLang = .auto,
         targetLang: TranslationTargetLang = .autoZhEn,
         autoCopyTranslation: Bool = true,
+        autoMergeLineBreaks: Bool = false,
         preferKeychainStorage: Bool = false,
         profiles: [TranslationProviderProfile] = Self.defaultStarterProfiles()
     ) {
         self.profiles = profiles
         self.activeProfileID = activeProfileID ?? profiles.first?.id
         self.fallbackProfileID = fallbackProfileID ?? profiles.first(where: { $0.kind == .appleNative })?.id
+        self.sourceLang = sourceLang
         self.targetLang = targetLang
         self.autoCopyTranslation = autoCopyTranslation
+        self.autoMergeLineBreaks = autoMergeLineBreaks
         self.preferKeychainStorage = preferKeychainStorage
     }
 
@@ -198,8 +204,10 @@ public struct TranslationSettingsConfig: Codable, Equatable, Sendable {
         self.activeProfileID = (try? c.decodeIfPresent(UUID.self, forKey: .activeProfileID)) ?? list.first?.id
         self.fallbackProfileID = (try? c.decodeIfPresent(UUID.self, forKey: .fallbackProfileID))
             ?? list.first(where: { $0.kind == .appleNative })?.id
+        self.sourceLang = (try? c.decodeIfPresent(TranslationSourceLang.self, forKey: .sourceLang)) ?? .auto
         self.targetLang = (try? c.decodeIfPresent(TranslationTargetLang.self, forKey: .targetLang)) ?? .autoZhEn
         self.autoCopyTranslation = (try? c.decodeIfPresent(Bool.self, forKey: .autoCopyTranslation)) ?? true
+        self.autoMergeLineBreaks = (try? c.decodeIfPresent(Bool.self, forKey: .autoMergeLineBreaks)) ?? false
         self.preferKeychainStorage = (try? c.decodeIfPresent(Bool.self, forKey: .preferKeychainStorage)) ?? false
     }
 

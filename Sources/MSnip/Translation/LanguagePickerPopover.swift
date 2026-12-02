@@ -7,9 +7,14 @@ import MSnipCore
 final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
     static let shared = LanguagePickerPopover()
 
+    private enum PickerMode {
+        case target(current: TranslationTargetLang, onPick: (TranslationTargetLang) -> Void)
+        case source(current: TranslationSourceLang, onPick: (TranslationSourceLang) -> Void)
+    }
+
     private enum RowItem {
         case header(String)
-        case target(TranslationTargetLang, title: String, subtitle: String?, isCustomAction: Bool)
+        case option(rawValue: String, title: String, subtitle: String?, isCustomAction: Bool)
     }
 
     private let popover = NSPopover()
@@ -21,15 +26,16 @@ final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewD
     private var searchField: NSTextField!
     private var tableView: NSTableView!
     private var rows: [RowItem] = []
-    private var currentLang: TranslationTargetLang = .autoZhEn
+    private var mode: PickerMode = .target(current: .autoZhEn, onPick: { _ in })
     private var isDark = true
-    private var onPick: ((TranslationTargetLang) -> Void)?
 
     private override init() {
         super.init()
         popover.behavior = .transient
         popover.animates = true
     }
+
+    var isShown: Bool { popover.isShown }
 
     func closeIfShown() {
         if popover.isShown { popover.performClose(nil) }
@@ -41,10 +47,28 @@ final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewD
         dark: Bool,
         onPick: @escaping (TranslationTargetLang) -> Void
     ) {
+        present(anchoredTo: anchorView, mode: .target(current: current, onPick: onPick), dark: dark)
+    }
+
+    func showSource(
+        anchoredTo anchorView: NSView,
+        current: TranslationSourceLang,
+        dark: Bool,
+        onPick: @escaping (TranslationSourceLang) -> Void
+    ) {
+        present(anchoredTo: anchorView, mode: .source(current: current, onPick: onPick), dark: dark)
+    }
+
+    private func present(anchoredTo anchorView: NSView, mode: PickerMode, dark: Bool) {
         if popover.isShown { popover.performClose(nil) }
-        self.currentLang = current
+        self.mode = mode
         self.isDark = dark
-        self.onPick = onPick
+
+        let isSourceMode: Bool
+        switch mode {
+        case .source: isSourceMode = true
+        case .target: isSourceMode = false
+        }
 
         let W: CGFloat = 348, H: CGFloat = 400
         let vc = NSViewController()
@@ -77,7 +101,7 @@ final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewD
         sf.font = sfFont
         sf.textColor = dark ? GeekTheme.inkPrimary : MSnipUITheme.inkPrimary
         sf.placeholderAttributedString = NSAttributedString(
-            string: L("搜索全语种，或输入自定义语言回车…"),
+            string: isSourceMode ? L("搜索源语种（中英文或语种代码）…") : L("搜索全语种，或输入自定义语言回车…"),
             attributes: [.font: sfFont, .foregroundColor: dark ? GeekTheme.inkMuted : MSnipUITheme.inkMuted]
         )
         sf.cell?.isScrollable = true
@@ -87,7 +111,9 @@ final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewD
         searchBox.addSubview(sf)
         self.searchField = sf
 
-        let tipLbl = NSTextField(labelWithString: L("支持中英文与代码搜索 · 可直接输入粤语口语、文言文等"))
+        let tipLbl = NSTextField(labelWithString: isSourceMode
+            ? L("手动指定源语种可避免短词或小语种误判")
+            : L("支持中英文与代码搜索 · 可直接输入粤语口语、文言文等"))
         tipLbl.font = .systemFont(ofSize: 11.0, weight: .regular)
         tipLbl.textColor = dark ? GeekTheme.inkMuted : MSnipUITheme.inkMuted
         tipLbl.lineBreakMode = .byTruncatingTail
@@ -127,26 +153,50 @@ final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewD
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var built: [RowItem] = []
 
-        if q.isEmpty {
-            built.append(.target(.autoZhEn, title: L("自动互译（外→中 / 中→英）"), subtitle: L("智能识别原文语种"), isCustomAction: false))
-            if let custom = currentLang.customText {
-                built.append(.target(currentLang, title: L("自定义：%@", custom), subtitle: L("当前自定义目标"), isCustomAction: false))
+        switch mode {
+        case .target(let currentLang, _):
+            if q.isEmpty {
+                built.append(.option(rawValue: TranslationTargetLang.autoZhEn.rawValue, title: L("自动互译（外→中 / 中→英）"), subtitle: L("智能识别原文语种"), isCustomAction: false))
+                if let custom = currentLang.customText {
+                    built.append(.option(rawValue: currentLang.rawValue, title: L("自定义：%@", custom), subtitle: L("当前自定义目标"), isCustomAction: false))
+                }
+                built.append(.header(L("常用语种")))
+                for e in TranslationLanguageCatalog.allEntries where e.isCommon {
+                    built.append(.option(rawValue: e.code, title: e.localizedName, subtitle: e.nativeName == e.localizedName ? e.code : e.nativeName, isCustomAction: false))
+                }
+                built.append(.header(L("全部世界语种 (%@)", TranslationLanguageCatalog.allEntries.count)))
+                for e in TranslationLanguageCatalog.allEntries where !e.isCommon {
+                    built.append(.option(rawValue: e.code, title: e.localizedName, subtitle: e.nativeName.isEmpty || e.nativeName == e.localizedName ? e.code : e.nativeName, isCustomAction: false))
+                }
+            } else {
+                let matched = TranslationLanguageCatalog.allEntries.filter { $0.matches(q) }
+                for e in matched {
+                    built.append(.option(rawValue: e.code, title: e.localizedName, subtitle: "\(MSnipL10n.usesEnglish ? e.zhName : e.enName) · \(e.code)", isCustomAction: false))
+                }
+                built.append(.option(rawValue: "custom:\(q)", title: L("使用自定义目标：「%@」", q), subtitle: L("按 ↩ 回车或点击直接生效"), isCustomAction: true))
             }
-            built.append(.header(L("常用语种")))
-            for e in TranslationLanguageCatalog.allEntries where e.isCommon {
-                built.append(.target(.language(e.code), title: e.localizedName, subtitle: e.nativeName == e.localizedName ? e.code : e.nativeName, isCustomAction: false))
+
+        case .source:
+            if q.isEmpty {
+                built.append(.option(rawValue: TranslationSourceLang.auto.rawValue, title: L("自动检测"), subtitle: L("智能识别原文语种"), isCustomAction: false))
+                built.append(.header(L("常用语种")))
+                for e in TranslationLanguageCatalog.allEntries where e.isCommon {
+                    built.append(.option(rawValue: e.code, title: e.localizedName, subtitle: e.nativeName == e.localizedName ? e.code : e.nativeName, isCustomAction: false))
+                }
+                built.append(.header(L("全部世界语种 (%@)", TranslationLanguageCatalog.allEntries.count)))
+                for e in TranslationLanguageCatalog.allEntries where !e.isCommon {
+                    built.append(.option(rawValue: e.code, title: e.localizedName, subtitle: e.nativeName.isEmpty || e.nativeName == e.localizedName ? e.code : e.nativeName, isCustomAction: false))
+                }
+            } else {
+                let low = q.lowercased()
+                if "auto".contains(low) || "自动".contains(low) || "detect".contains(low) {
+                    built.append(.option(rawValue: TranslationSourceLang.auto.rawValue, title: L("自动检测"), subtitle: L("智能识别原文语种"), isCustomAction: false))
+                }
+                let matched = TranslationLanguageCatalog.allEntries.filter { $0.matches(q) }
+                for e in matched {
+                    built.append(.option(rawValue: e.code, title: e.localizedName, subtitle: "\(MSnipL10n.usesEnglish ? e.zhName : e.enName) · \(e.code)", isCustomAction: false))
+                }
             }
-            built.append(.header(L("全部世界语种 (%@)", TranslationLanguageCatalog.allEntries.count)))
-            for e in TranslationLanguageCatalog.allEntries where !e.isCommon {
-                built.append(.target(.language(e.code), title: e.localizedName, subtitle: e.nativeName.isEmpty || e.nativeName == e.localizedName ? e.code : e.nativeName, isCustomAction: false))
-            }
-        } else {
-            let matched = TranslationLanguageCatalog.allEntries.filter { $0.matches(q) }
-            for e in matched {
-                built.append(.target(.language(e.code), title: e.localizedName, subtitle: "\(MSnipL10n.usesEnglish ? e.zhName : e.enName) · \(e.code)", isCustomAction: false))
-            }
-            let customTarget = TranslationTargetLang(rawValue: "custom:\(q)")
-            built.append(.target(customTarget, title: L("使用自定义目标：「%@」", q), subtitle: L("按 ↩ 回车或点击直接生效"), isCustomAction: true))
         }
         rows = built
         tableView?.reloadData()
@@ -160,13 +210,19 @@ final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewD
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {
             let q = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !q.isEmpty else { return false }
-            if let firstHit = rows.compactMap({ item -> TranslationTargetLang? in
-                if case .target(let lang, _, _, let isCustom) = item, !isCustom { return lang }
+            let firstStandard = rows.compactMap { item -> String? in
+                if case .option(let raw, _, _, let isCustom) = item, !isCustom { return raw }
                 return nil
-            }).first, rows.count == 2 {
-                finish(with: firstHit)
-            } else {
-                finish(with: TranslationTargetLang(rawValue: "custom:\(q)"))
+            }.first
+            switch mode {
+            case .target:
+                if let firstStandard, rows.count == 2 {
+                    finish(rawValue: firstStandard)
+                } else {
+                    finish(rawValue: "custom:\(q)")
+                }
+            case .source:
+                if let firstStandard { finish(rawValue: firstStandard) }
             }
             return true
         }
@@ -175,15 +231,20 @@ final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewD
 
     private func commitRow(at row: Int) {
         guard rows.indices.contains(row) else { return }
-        if case .target(let lang, _, _, _) = rows[row] {
-            finish(with: lang)
+        if case .option(let raw, _, _, _) = rows[row] {
+            finish(rawValue: raw)
         }
     }
 
-    private func finish(with lang: TranslationTargetLang) {
-        let cb = onPick
+    private func finish(rawValue: String) {
+        let currentMode = mode
         popover.performClose(nil)
-        cb?(lang)
+        switch currentMode {
+        case .target(_, let onPick):
+            onPick(TranslationTargetLang(rawValue: rawValue))
+        case .source(_, let onPick):
+            onPick(TranslationSourceLang(rawValue: rawValue))
+        }
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
@@ -201,8 +262,13 @@ final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewD
         case .header(let title):
             return LangHeaderView(title: title, dark: isDark)
 
-        case .target(let lang, let title, let sub, let isCustomAct):
-            let selected = (!isCustomAct && lang == currentLang)
+        case .option(let raw, let title, let sub, let isCustomAct):
+            let currentRaw: String
+            switch mode {
+            case .target(let lang, _): currentRaw = lang.rawValue
+            case .source(let lang, _): currentRaw = lang.rawValue
+            }
+            let selected = (!isCustomAct && raw == currentRaw)
             return LangRowView(title: title, subtitle: sub, selected: selected, highlightAccent: isCustomAct, dark: isDark)
         }
     }

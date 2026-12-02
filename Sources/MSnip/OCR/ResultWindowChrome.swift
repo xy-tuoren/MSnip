@@ -36,16 +36,25 @@ enum ResultTheme {
 enum ResultWindowKind: String {
     case ocr
     case latex
+    case textTranslate
 
     private var frameKey: String { "MSnip.ResultWindow.frame.\(rawValue)" }
     private var pinKey: String { "MSnip.ResultWindow.alwaysOnTop.v2.\(rawValue)" }
 
     var isAlwaysOnTop: Bool {
         get {
-            guard UserDefaults.standard.object(forKey: pinKey) != nil else { return true }
+            guard UserDefaults.standard.object(forKey: pinKey) != nil else { return self != .textTranslate }
             return UserDefaults.standard.bool(forKey: pinKey)
         }
         nonmutating set { UserDefaults.standard.set(newValue, forKey: pinKey) }
+    }
+
+    /// 记忆纯文本翻译浮窗的宽和高（未固定时每次跟光标弹出，但保留用户习惯尺寸）
+    var savedSize: NSSize? {
+        guard let raw = UserDefaults.standard.string(forKey: frameKey) else { return nil }
+        let r = NSRectFromString(raw)
+        guard r.width >= 360, r.height >= 260 else { return nil }
+        return r.size
     }
 
     @MainActor

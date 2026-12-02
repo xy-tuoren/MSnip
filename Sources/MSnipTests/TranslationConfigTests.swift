@@ -261,4 +261,48 @@ func testTranslationConfigAndModels() {
     )
     let noteImg = TextPinCardRenderer.render(text: "Hello MSnip\n第二行便签内容", scale: 2.0)
     check(noteImg != nil && (noteImg?.width ?? 0) >= 480 && (noteImg?.height ?? 0) >= 120, "剪贴板纯文本应生成清晰 Retina 便签贴图")
+
+    // 9) 手动源语种解析、语种互换、文本预处理管线（合并断行 / 代码拆词 / 隐私过滤 / 历史环）与配置向后兼容
+    let explicitJa = TranslationTargetLang.resolve(source: .ja, target: .autoZhEn, sampleText: "漢字")
+    check(explicitJa.sourceApple == "ja" && explicitJa.concreteTarget == .zhHans, "手动指定日语源语种时纯汉字也应按日语译为简体中文")
+    let explicitZh = TranslationTargetLang.resolve(source: .zhHans, target: .autoZhEn, sampleText: "API")
+    check(explicitZh.sourceApple == "zh-Hans" && explicitZh.concreteTarget == .en, "手动指定中文源语种在自动互译下应译为英文")
+    check(TranslationSourceLang.zhHans.deeplSourceCode == "ZH" && TranslationSourceLang.auto.deeplSourceCode == nil && TranslationSourceLang.ja.baiduCode == "jp",
+          "源语种应正确映射到 DeepL / 百度等云服务源语种码")
+
+    let swappedAuto = TranslationLanguageSwap.swap(source: .auto, target: .autoZhEn, sampleText: "Hello world")
+    check(swappedAuto?.source == .zhHans && swappedAuto?.target == .en, "英文原文自动互译时一键互换应切为 中文 → 英文")
+    let swappedExplicit = TranslationLanguageSwap.swap(source: .ja, target: .en, sampleText: "")
+    check(swappedExplicit?.source == .en && swappedExplicit?.target == .ja, "显式语种互换应精确对调")
+    check(TranslationLanguageSwap.swap(source: .auto, target: .custom("粤语口语"), sampleText: "hello") == nil, "自定义风格目标不支持直接互换")
+
+    let unwrapped = TextTranslationPipeline.mergeLineBreaks("This is a broken\nline from a PDF.\n\nSecond para-\ngraph here.")
+    check(unwrapped == "This is a broken line from a PDF.\n\nSecond paragraph here.", "合并断行应拼接硬换行与连字符断词，同时保留空行分段")
+    check(TextTranslationPipeline.splitCodeIdentifiers("fetchUserProfile_v2\nHTTPRequest-handler") == "fetch User Profile v2\nHTTP Request handler",
+          "代码拆词应逐行拆分驼峰、连续大写、下划线与连字符并保留换行")
+    check(TextTranslationPipeline.isSensitiveBundleID("com.1password.1password")
+          && TextTranslationPipeline.isSensitiveBundleID("com.apple.Passwords")
+          && !TextTranslationPipeline.isSensitiveBundleID("com.apple.Safari"),
+          "隐私应用名单应识别密码管理器并放行普通浏览器")
+
+    var histRing = TextTranslationHistoryRing(maxCount: 2)
+    histRing.record(TextTranslationHistoryItem(sourceText: "one", translatedText: "一", sourceLang: .en, targetLang: .zhHans, providerName: "Apple"))
+    histRing.record(TextTranslationHistoryItem(sourceText: "two", translatedText: "二", sourceLang: .en, targetLang: .zhHans, providerName: "Apple"))
+    histRing.record(TextTranslationHistoryItem(sourceText: "one", translatedText: "一", sourceLang: .en, targetLang: .zhHans, providerName: "Apple"))
+    check(histRing.items.count == 2 && histRing.items[0].sourceText == "one", "翻译历史环应去重上浮并严守上限")
+    histRing.record(TextTranslationHistoryItem(sourceText: "three", translatedText: "三", sourceLang: .en, targetLang: .zhHans, providerName: "Apple"))
+    check(histRing.items.count == 2 && histRing.items[0].sourceText == "three" && histRing.items[1].sourceText == "one", "翻译历史环超出容量时应淘汰最早条目")
+
+    // 旧版配置文件不含 sourceLang / autoMergeLineBreaks 时宽松解码不丢配置
+    let legacyJSON = Data("{\"targetLang\":\"ja\",\"autoCopyTranslation\":false,\"preferKeychainStorage\":false,\"profiles\":[]}".utf8)
+    if let decodedLegacy = try? JSONDecoder().decode(TranslationSettingsConfig.self, from: legacyJSON) {
+        check(decodedLegacy.sourceLang == .auto && !decodedLegacy.autoMergeLineBreaks && decodedLegacy.targetLang == .ja,
+              "旧版翻译配置缺少 sourceLang / autoMergeLineBreaks 字段时应平稳回落默认值")
+    } else {
+        check(false, "旧版翻译配置 JSON 应可向后兼容解码")
+    }
+    let newFieldsCfg = TranslationSettingsConfig(sourceLang: .ja, targetLang: .en, autoMergeLineBreaks: true)
+    newFieldsCfg.save(to: tmpURL)
+    let reloadedNewFields = TranslationSettingsConfig.load(from: tmpURL)
+    check(reloadedNewFields.sourceLang == .ja && reloadedNewFields.autoMergeLineBreaks, "新增源语种与合并断行配置应完整往返持久化")
 }

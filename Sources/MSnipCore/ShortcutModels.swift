@@ -2,7 +2,7 @@ import AppKit
 import Carbon
 import Foundation
 
-/// 全局可配置的 12 项系统级热键动作（默认已绑定动作排在前面形成 F1–F9 / ⌃1–⌃9 连续序列，其余可选动作置于底部）
+/// 全局可配置的 13 项系统级热键动作（默认已绑定动作排在前面形成 F1–F10 / ⌃1–⌃0 连续序列，其余可选动作置于底部）
 public enum GlobalHotKeyAction: String, CaseIterable, Codable, Sendable {
     case capture           = "capture"
     case pin               = "pin"
@@ -13,6 +13,7 @@ public enum GlobalHotKeyAction: String, CaseIterable, Codable, Sendable {
     case delayedCapture    = "delayedCapture"
     case longShot          = "longShot"
     case toggleShelf       = "toggleShelf"
+    case textTranslate     = "textTranslate"
     case latex             = "latex"
     case togglePins        = "togglePins"
     case repeatCapture     = "repeatCapture"
@@ -23,6 +24,7 @@ public enum GlobalHotKeyAction: String, CaseIterable, Codable, Sendable {
         case .pin:               return L("桌面贴图")
         case .ocr:               return L("快捷识字 (OCR)")
         case .translate:         return L("截图翻译")
+        case .textTranslate:     return L("文本翻译")
         case .longShot:          return L("滚动长截图")
         case .record:            return L("区域录屏 (GIF/MP4)")
         case .delayedCapture:    return L("延时截图")
@@ -40,6 +42,7 @@ public enum GlobalHotKeyAction: String, CaseIterable, Codable, Sendable {
         case .pin:               return L("将剪贴板图片/色值钉在桌面，或在截图中直接贴出")
         case .ocr:               return L("框选屏幕任意区域后立即识字（自动 / 静默直拷 / 双栏面板）")
         case .translate:         return L("框选屏幕任意区域后立即原位替换译文")
+        case .textTranslate:     return L("划词直接翻译选中文字，未选中时弹出输入翻译小窗")
         case .longShot:          return L("框选可滚动区域后直接开始长图自动拼接")
         case .record:            return L("直接进入 GIF / MP4 选区录屏准备状态")
         case .delayedCapture:    return L("按设定的默认秒数启动悬浮倒计时，适合捕获菜单与悬停态")
@@ -57,6 +60,7 @@ public enum GlobalHotKeyAction: String, CaseIterable, Codable, Sendable {
         case .pin:               return "pin"
         case .ocr:               return "text.viewfinder"
         case .translate:         return "character.bubble"
+        case .textTranslate:     return "text.bubble"
         case .longShot:          return "scissors"
         case .record:            return "video"
         case .delayedCapture:    return "timer"
@@ -116,6 +120,7 @@ public enum HotKeyPreset: String, CaseIterable, Codable, Sendable {
         case (.optASD, .delayedCapture):    return KeyCombo(keyCode: UInt32(kVK_ANSI_W), carbonModifiers: opt)
         case (.optASD, .longShot):          return KeyCombo(keyCode: UInt32(kVK_ANSI_F), carbonModifiers: opt)
         case (.optASD, .toggleShelf):       return KeyCombo(keyCode: UInt32(kVK_ANSI_Q), carbonModifiers: opt)
+        case (.optASD, .textTranslate):     return KeyCombo(keyCode: UInt32(kVK_ANSI_X), carbonModifiers: opt)
 
         case (.ctrl123, .capture):           return KeyCombo(keyCode: UInt32(kVK_ANSI_1), carbonModifiers: ctrl)
         case (.ctrl123, .pin):               return KeyCombo(keyCode: UInt32(kVK_ANSI_2), carbonModifiers: ctrl)
@@ -126,6 +131,7 @@ public enum HotKeyPreset: String, CaseIterable, Codable, Sendable {
         case (.ctrl123, .delayedCapture):    return KeyCombo(keyCode: UInt32(kVK_ANSI_7), carbonModifiers: ctrl)
         case (.ctrl123, .longShot):          return KeyCombo(keyCode: UInt32(kVK_ANSI_8), carbonModifiers: ctrl)
         case (.ctrl123, .toggleShelf):       return KeyCombo(keyCode: UInt32(kVK_ANSI_9), carbonModifiers: ctrl)
+        case (.ctrl123, .textTranslate):     return KeyCombo(keyCode: UInt32(kVK_ANSI_0), carbonModifiers: ctrl)
 
         case (.fnKeys, .capture):           return KeyCombo(keyCode: UInt32(kVK_F1), carbonModifiers: 0)
         case (.fnKeys, .pin):               return KeyCombo(keyCode: UInt32(kVK_F2), carbonModifiers: 0)
@@ -136,6 +142,7 @@ public enum HotKeyPreset: String, CaseIterable, Codable, Sendable {
         case (.fnKeys, .delayedCapture):    return KeyCombo(keyCode: UInt32(kVK_F7), carbonModifiers: 0)
         case (.fnKeys, .longShot):          return KeyCombo(keyCode: UInt32(kVK_F8), carbonModifiers: 0)
         case (.fnKeys, .toggleShelf):       return KeyCombo(keyCode: UInt32(kVK_F9), carbonModifiers: 0)
+        case (.fnKeys, .textTranslate):     return KeyCombo(keyCode: UInt32(kVK_F10), carbonModifiers: 0)
 
         case (.ctrlCmd, .capture):           return KeyCombo(keyCode: UInt32(kVK_ANSI_A), carbonModifiers: cc)
         case (.ctrlCmd, .pin):               return KeyCombo(keyCode: UInt32(kVK_ANSI_T), carbonModifiers: cc)
@@ -146,6 +153,7 @@ public enum HotKeyPreset: String, CaseIterable, Codable, Sendable {
         case (.ctrlCmd, .delayedCapture):    return KeyCombo(keyCode: UInt32(kVK_ANSI_W), carbonModifiers: cc)
         case (.ctrlCmd, .longShot):          return KeyCombo(keyCode: UInt32(kVK_ANSI_G), carbonModifiers: cc)
         case (.ctrlCmd, .toggleShelf):       return KeyCombo(keyCode: UInt32(kVK_ANSI_K), carbonModifiers: cc)
+        case (.ctrlCmd, .textTranslate):     return KeyCombo(keyCode: UInt32(kVK_ANSI_X), carbonModifiers: cc)
 
         default:                     return nil
         }

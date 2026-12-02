@@ -94,6 +94,7 @@ extension AppController {
         addHotKeyItem(title: L("快捷识字"), symbol: "text.viewfinder", action: #selector(startQuickOCR), slot: .ocr)
         addHotKeyItem(title: L("公式识别 (LaTeX)"), symbol: "function", action: #selector(startQuickLatex(_:)), slot: .latex)
         addHotKeyItem(title: L("截图翻译"), symbol: "character.bubble", action: #selector(startQuickTranslate), slot: .translate)
+        addHotKeyItem(title: L("文本翻译"), symbol: "text.bubble", action: #selector(startTextTranslate), slot: .textTranslate)
         addHotKeyItem(title: L("滚动长截图"), symbol: "scissors", action: #selector(startQuickLongShot), slot: .longShot)
         addHotKeyItem(title: L("区域录屏"), symbol: "video", action: #selector(startQuickRecord), slot: .record)
 

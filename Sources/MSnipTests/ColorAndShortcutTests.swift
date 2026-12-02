@@ -123,7 +123,15 @@ func testShortcutPresetsOverridesAndCanvasSwap() {
         let bound = GlobalHotKeyAction.allCases.compactMap { preset.defaultCombo(for: $0) }
         check(Set(bound).count == bound.count, "预设 \(preset.rawValue) 内部默认热键不得重复")
     }
-    check(GlobalHotKeyAction.allCases.contains(.delayedCapture) && GlobalHotKeyAction.allCases.contains(.fullScreenCapture), "全局热键列表应包含延时截图与截取当前全屏")
+    check(GlobalHotKeyAction.allCases.contains(.delayedCapture) && GlobalHotKeyAction.allCases.contains(.fullScreenCapture) && GlobalHotKeyAction.allCases.contains(.textTranslate), "全局热键列表应包含延时截图、截取当前全屏与文本翻译")
+    check(HotKeyPreset.optASD.defaultCombo(for: .textTranslate)?.displayString == "⌥X"
+          && HotKeyPreset.ctrl123.defaultCombo(for: .textTranslate)?.displayString == "⌃0"
+          && HotKeyPreset.fnKeys.defaultCombo(for: .textTranslate)?.displayString == "F10"
+          && HotKeyPreset.ctrlCmd.defaultCombo(for: .textTranslate)?.displayString == "⌃⌘X",
+          "文本翻译全局热键在四套预设中应映射到无冲突默认组合键")
+    check(MSnipLaunchCommand.parse(url: URL(string: "msnip://text-translate")!) == .textTranslate
+          && MSnipLaunchCommand.parse(arguments: ["MSnip", "--lookup"]) == .textTranslate,
+          "URL Scheme 与命令行参数应支持触发文本翻译")
     check(DelayedCaptureSettings.clampedSeconds(0) == 1 && DelayedCaptureSettings.clampedSeconds(99) == 60, "延时秒数应钳位在 1–60 秒")
     check(DelayedCaptureSettings.parseSeconds("8秒") == 8 && DelayedCaptureSettings.parseSeconds("15s") == 15, "应支持解析带单位的自定义延时秒数")
     check(DelayedCaptureSettings.parseSeconds("abc", fallback: 5) == 5, "非法延时文本应回退为当前秒数")

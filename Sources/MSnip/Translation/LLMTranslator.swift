@@ -24,16 +24,22 @@ enum LLMTranslator {
 
     static func translateStream(
         text: String,
+        source: TranslationSourceLang = .auto,
         target: TranslationTargetLang,
         profile: TranslationProviderProfile,
         onChunk: (@Sendable (String) -> Void)? = nil
     ) async throws -> String {
-        let resolved = TranslationTargetLang.resolve(target: target, sampleText: text)
+        let resolved = TranslationTargetLang.resolve(source: source, target: target, sampleText: text)
         let targetName = resolved.concreteTarget.promptLanguageName
         let sys = profile.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? defaultSystemInstruction
             : profile.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        let userPrompt = "Translate the following text into \(targetName):\n\n\(text)"
+        let userPrompt: String
+        if let sourceName = source.promptLanguageName {
+            userPrompt = "Translate the following \(sourceName) text into \(targetName):\n\n\(text)"
+        } else {
+            userPrompt = "Translate the following text into \(targetName):\n\n\(text)"
+        }
 
         switch profile.kind {
         case .openAICompatible:
@@ -60,20 +66,22 @@ enum LLMTranslator {
     /// 单次请求批量翻译多行 OCR 框文本（保持行号严格一一对应，供页内原位覆盖翻译使用）
     static func translateBatchLines(
         lines: [String],
+        source: TranslationSourceLang = .auto,
         target: TranslationTargetLang,
         profile: TranslationProviderProfile
     ) async throws -> [String] {
         guard !lines.isEmpty else { return [] }
         if lines.count == 1 {
-            let single = try await translateStream(text: lines[0], target: target, profile: profile)
+            let single = try await translateStream(text: lines[0], source: source, target: target, profile: profile)
             return [single.trimmingCharacters(in: .whitespacesAndNewlines)]
         }
 
-        let resolved = TranslationTargetLang.resolve(target: target, sampleText: lines.joined(separator: "\n"))
+        let resolved = TranslationTargetLang.resolve(source: source, target: target, sampleText: lines.joined(separator: "\n"))
         let targetName = resolved.concreteTarget.promptLanguageName
         let packed = lines.enumerated().map { "⟦\($0.offset + 1)⟧ \($0.element)" }.joined(separator: "\n")
+        let fromClause = source.promptLanguageName.map { " from \($0)" } ?? ""
         let sys = """
-        You are a precise UI screenshot translator. Translate each numbered line ⟦1⟧, ⟦2⟧, ... into \(targetName). Keep EVERY ⟦N⟧ marker at the start of its corresponding line so the line count matches 1-to-1. Output ONLY the numbered translated lines.
+        You are a precise UI screenshot translator. Translate each numbered line ⟦1⟧, ⟦2⟧, ...\(fromClause) into \(targetName). Keep EVERY ⟦N⟧ marker at the start of its corresponding line so the line count matches 1-to-1. Output ONLY the numbered translated lines.
         """
         let raw: String
         switch profile.kind {

@@ -30,6 +30,7 @@ public final class SmartClipboardProjectionManager {
     private var trackedFileBox: ClipboardFileBox?
     private var trackedChangeCount: Int = -1
     private var isInternalReproject = false
+    private var transientBorrowDepth = 0
     private var lastMode: ClipboardProjectionMode = .imageOnly
     private var isForcedPathMode = false
     private var activeEditorPID: pid_t = 0
@@ -72,6 +73,21 @@ public final class SmartClipboardProjectionManager {
         trackedFileBox = nil; currentProbe = nil
         trackedChangeCount = -1; lastMode = .imageOnly; isForcedPathMode = false
         activeEditorPID = 0; activeEditorFocus = .indeterminate
+    }
+
+    /// 供划词翻译 `⌘C` 兜底临时借用系统剪贴板：若当前剪贴板正归 MSnip 延迟截图所有，借用期间暂停失效清理，归还时无损重挂原投影（避免触发整图 PNG 同步编码）
+    public func beginTransientPasteboardBorrow() -> Bool {
+        let owned = (trackedBacking != nil && trackedFileBox != nil && NSPasteboard.general.changeCount == trackedChangeCount)
+        transientBorrowDepth += 1
+        if owned { cancelPendingTasks() }
+        return owned
+    }
+
+    public func endTransientPasteboardBorrow(restoreOwnedProjection: Bool) {
+        transientBorrowDepth = max(0, transientBorrowDepth - 1)
+        guard restoreOwnedProjection, transientBorrowDepth == 0, trackedBacking != nil, trackedFileBox != nil else { return }
+        let needsProbe = !isForcedPathMode && activeEditorPID > 0 && lastMode == .imageOnly
+        writeProjection(mode: lastMode, transient: true, attachProbe: needsProbe)
     }
 
     // MARK: - Observers & State Transitions
@@ -216,7 +232,7 @@ public final class SmartClipboardProjectionManager {
             backing: backing, mode: mode, transient: transient, fileBox: box, probe: probe
         ) { [weak self] in
             Task { @MainActor [weak self] in
-                guard let self, !self.isInternalReproject else { return }
+                guard let self, !self.isInternalReproject, self.transientBorrowDepth == 0 else { return }
                 _ = self.checkOwnershipOrClear()
             }
         }
@@ -233,6 +249,7 @@ public final class SmartClipboardProjectionManager {
     @discardableResult
     private func checkOwnershipOrClear() -> Bool {
         guard trackedBacking != nil, trackedFileBox != nil else { return false }
+        if transientBorrowDepth > 0 { return true }
         if NSPasteboard.general.changeCount != trackedChangeCount { clearTrackedState(); return false }
         return true
     }
