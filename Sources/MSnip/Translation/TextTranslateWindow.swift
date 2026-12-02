@@ -111,6 +111,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
     var isApplyingProgrammaticSourceEdit = false
     var isProgrammaticResize = false
     var userManuallyResized = false
+    var pendingAutoHeightAfterPopover = false
     var translationToken: UInt64 = 0
     var translationTask: Task<Void, Never>?
     var dictionaryTask: Task<Void, Never>?
@@ -138,6 +139,22 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
 
     var isParallelMode: Bool { activeCompareProfiles.count >= 2 }
 
+    var currentSingleEngineID: UUID? {
+        let enabled = TranslationService.shared.selectableProfiles
+        if let id = selectedEngineID, enabled.contains(where: { $0.id == id }) { return id }
+        if let active = TranslationService.shared.settings.resolvedActiveProfile?.id,
+           enabled.contains(where: { $0.id == active }) { return active }
+        return enabled.first?.id
+    }
+
+    var effectiveCompareSelectionIDs: [UUID] {
+        CompareEngineSelection.effectiveSelected(
+            compareIDs: compareProfileIDs,
+            activeSingleID: currentSingleEngineID,
+            availableIDs: TranslationService.shared.selectableProfiles.map(\.id)
+        )
+    }
+
     /// 呈现轻量翻译浮窗：`initialText` 非空时立即自动翻译（划词翻译），为空时聚焦原文输入框（输入翻译）
     func present(
         initialText: String? = nil,
@@ -161,6 +178,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         self.sourceApp = sourceApp
         self.needsAccessibilityBanner = needsAccessibilityHint && (initialText == nil)
         self.currentDictEntry = nil
+        self.pendingAutoHeightAfterPopover = false
 
         ensureWindowCreated()
         guard let win = window else { return }
@@ -317,6 +335,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         }
         sourceApp = nil
         currentDictEntry = nil
+        pendingAutoHeightAfterPopover = false
         resultCards.removeAll()
         if let obs = appearanceObserver {
             NotificationCenter.default.removeObserver(obs)

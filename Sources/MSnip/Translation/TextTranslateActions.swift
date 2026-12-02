@@ -20,7 +20,7 @@ extension TextTranslateWindowController {
             enginePill.customDisplayTitle = L("并行 · %@ 引擎", parallel.count)
         } else {
             enginePill.customDisplayTitle = nil
-            if let id = selectedEngineID, let idx = enabled.firstIndex(where: { $0.id == id }) {
+            if let id = currentSingleEngineID, let idx = enabled.firstIndex(where: { $0.id == id }) {
                 enginePill.selectedIndex = idx
             } else {
                 enginePill.selectedIndex = 0
@@ -72,6 +72,12 @@ extension TextTranslateWindowController {
         }
     }
 
+    func flushPendingAutoHeightIfNeeded() {
+        guard pendingAutoHeightAfterPopover else { return }
+        pendingAutoHeightAfterPopover = false
+        relayoutContent(autoAdjustHeight: true)
+    }
+
     func showCompareProfilesMenu(anchoredTo anchor: NSView) {
         MSnipOptionPopover.shared.showMultiSelect(
             anchoredTo: anchor,
@@ -81,24 +87,42 @@ extension TextTranslateWindowController {
             maxSelection: 3,
             itemsProvider: { [weak self] in
                 guard let self else { return [] }
-                let selectedSet = Set(self.compareProfileIDs)
+                let selectedIDs = self.effectiveCompareSelectionIDs
+                let selectedSet = Set(selectedIDs)
+                let atCap = selectedIDs.count >= 3
                 return TranslationService.shared.selectableProfiles.map { profile in
-                    MSnipOptionItem(
+                    let checked = selectedSet.contains(profile.id)
+                    return MSnipOptionItem(
                         id: profile.id.uuidString,
                         title: profile.displayName,
                         subtitle: Self.serviceKindBadge(profile.kind),
-                        isSelected: selectedSet.contains(profile.id)
+                        isSelected: checked,
+                        isEnabled: checked || !atCap
                     )
                 }
             },
             footerProvider: { [weak self] in
-                guard let self, self.activeCompareProfiles.count >= 2 else { return nil }
-                return MSnipOptionFooterAction(title: L("切回单引擎模式"), symbol: "arrow.uturn.backward") { [weak self] in
-                    self?.resetSingleEngineMode()
+                guard let self else { return nil }
+                if self.activeCompareProfiles.count >= 2 {
+                    return MSnipOptionFooterAction(
+                        title: L("切回单引擎模式"),
+                        symbol: "arrow.uturn.backward",
+                        isEnabled: true
+                    ) { [weak self] in
+                        self?.resetSingleEngineMode()
+                    }
                 }
+                return MSnipOptionFooterAction(
+                    title: L("再勾选 1 个服务开启并行对比"),
+                    symbol: "info.circle",
+                    isEnabled: false
+                )
             },
-            minWidth: 248,
-            maxWidth: 320
+            minWidth: 256,
+            maxWidth: 330,
+            onDidClose: { [weak self] in
+                self?.flushPendingAutoHeightIfNeeded()
+            }
         ) { [weak self] idx, _ in
             self?.toggleCompareProfile(at: idx)
         }
@@ -108,26 +132,18 @@ extension TextTranslateWindowController {
         let enabled = TranslationService.shared.selectableProfiles
         guard enabled.indices.contains(index) else { return }
         let pid = enabled[index].id
-        if let idx = compareProfileIDs.firstIndex(of: pid) {
-            compareProfileIDs.remove(at: idx)
-        } else {
-            // 若当前还是单引擎态，首次勾选第二个引擎时顺手带上当前主引擎，一步进入 2 引擎对照
-            if compareProfileIDs.isEmpty,
-               let activeID = selectedEngineID ?? TranslationService.shared.settings.resolvedActiveProfile?.id,
-               activeID != pid {
-                compareProfileIDs.append(activeID)
-            }
-            if compareProfileIDs.count >= 3 { compareProfileIDs.removeFirst() }
-            compareProfileIDs.append(pid)
-        }
-        if compareProfileIDs.count == 1 {
-            selectedEngineID = compareProfileIDs[0]
-            TranslationService.shared.updateSettings {
-                $0.activeProfileID = self.selectedEngineID
-                $0.compareProfileIDs = self.compareProfileIDs
-            }
-        } else {
-            TranslationService.shared.updateSettings { $0.compareProfileIDs = self.compareProfileIDs }
+        let next = CompareEngineSelection.toggle(
+            profileID: pid,
+            compareIDs: compareProfileIDs,
+            activeSingleID: currentSingleEngineID,
+            availableIDs: enabled.map(\.id)
+        )
+        guard next.activeSingleID != selectedEngineID || next.compareIDs != compareProfileIDs else { return }
+        selectedEngineID = next.activeSingleID
+        compareProfileIDs = next.compareIDs
+        TranslationService.shared.updateSettings {
+            $0.activeProfileID = next.activeSingleID
+            $0.compareProfileIDs = next.compareIDs
         }
         rebuildResultCards()
         syncControlsFromState()
@@ -136,8 +152,13 @@ extension TextTranslateWindowController {
     }
 
     private func resetSingleEngineMode() {
+        let fallbackSingle = activeCompareProfiles.first?.id ?? currentSingleEngineID
+        selectedEngineID = fallbackSingle
         compareProfileIDs = []
-        TranslationService.shared.updateSettings { $0.compareProfileIDs = [] }
+        TranslationService.shared.updateSettings {
+            $0.activeProfileID = fallbackSingle
+            $0.compareProfileIDs = []
+        }
         rebuildResultCards()
         syncControlsFromState()
         relayoutContent(autoAdjustHeight: true)

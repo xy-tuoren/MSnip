@@ -1597,6 +1597,7 @@
 "多引擎并行对照：勾选 2–3 个已启用服务同屏对比结果" = "Compare 2–3 enabled services side by side";
 "多引擎并行对照" = "Parallel Comparison";
 "勾选 2–3 个服务同时对比" = "Pick 2–3 services to compare";
+"再勾选 1 个服务开启并行对比" = "Pick 1 more to compare";
 "切回单引擎模式" = "Switch Back to Single Service";
 "暂无可用选项" = "No options available";
 "搜索…" = "Search…";

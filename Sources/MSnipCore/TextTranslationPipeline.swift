@@ -313,3 +313,56 @@ public struct TextTranslateAutoHeightPlan: Equatable, Sendable {
         )
     }
 }
+
+/// 多引擎并行对照勾选状态机（保证至少保留 1 个有效引擎、最多 `maxCount` 个，退回单引擎时自动归一化清空 `compareIDs`）
+public enum CompareEngineSelection {
+    public static func effectiveSelected(
+        compareIDs: [UUID],
+        activeSingleID: UUID?,
+        availableIDs: [UUID],
+        maxCount: Int = 3
+    ) -> [UUID] {
+        let validSet = Set(availableIDs)
+        var seen = Set<UUID>()
+        let validCompare = compareIDs.filter { validSet.contains($0) && seen.insert($0).inserted }
+        if validCompare.count >= 2 {
+            return Array(validCompare.prefix(maxCount))
+        }
+        if let single = activeSingleID, validSet.contains(single) {
+            return [single]
+        }
+        if let first = validCompare.first { return [first] }
+        return availableIDs.first.map { [$0] } ?? []
+    }
+
+    public static func toggle(
+        profileID: UUID,
+        compareIDs: [UUID],
+        activeSingleID: UUID?,
+        availableIDs: [UUID],
+        maxCount: Int = 3
+    ) -> (activeSingleID: UUID?, compareIDs: [UUID]) {
+        guard availableIDs.contains(profileID) else { return (activeSingleID, compareIDs) }
+        var current = effectiveSelected(
+            compareIDs: compareIDs,
+            activeSingleID: activeSingleID,
+            availableIDs: availableIDs,
+            maxCount: maxCount
+        )
+        if let idx = current.firstIndex(of: profileID) {
+            guard current.count > 1 else {
+                return (current[0], [])
+            }
+            current.remove(at: idx)
+        } else {
+            guard current.count < maxCount else {
+                return (activeSingleID ?? current.first, current.count >= 2 ? current : [])
+            }
+            current.append(profileID)
+        }
+        if current.count >= 2 {
+            return (activeSingleID ?? current[0], current)
+        }
+        return (current.first, [])
+    }
+}

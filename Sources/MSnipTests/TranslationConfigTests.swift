@@ -348,8 +348,27 @@ func testTranslationConfigAndModels() {
 
     let pA = TranslationProviderProfile.makePreset(.appleNative)
     let pB = TranslationProviderProfile.makePreset(.openAICompatible, llmPreset: .deepseek)
+    let pC = TranslationProviderProfile.makePreset(.tencent)
+    let pD = TranslationProviderProfile.makePreset(.youdao)
     let parallelCfg = TranslationSettingsConfig(compareProfileIDs: [pA.id, pB.id, pA.id], profiles: [pA, pB])
     parallelCfg.save(to: tmpURL)
     let reloadedPar = TranslationSettingsConfig.load(from: tmpURL)
     check(reloadedPar.resolvedCompareProfiles.map(\.id) == [pA.id, pB.id], "多引擎并行配置应自动去重并完整往返持久化")
+
+    // 多引擎对照勾选状态机：单引擎默认回显已选 1/3、不可取消至 0、2→3 递增、满 3 拦截、退回 1 自动清空 compareIDs
+    let avail = [pA.id, pB.id, pC.id, pD.id]
+    check(
+        CompareEngineSelection.effectiveSelected(compareIDs: [], activeSingleID: pB.id, availableIDs: avail) == [pB.id],
+        "单引擎态打开对照清单时应默认勾选当前生效引擎（1/3）"
+    )
+    let stayOne = CompareEngineSelection.toggle(profileID: pB.id, compareIDs: [], activeSingleID: pB.id, availableIDs: avail)
+    check(stayOne.activeSingleID == pB.id && stayOne.compareIDs.isEmpty, "仅剩 1 个已选引擎时点击自身不得取消到 0 个")
+    let enterTwo = CompareEngineSelection.toggle(profileID: pA.id, compareIDs: [], activeSingleID: pB.id, availableIDs: avail)
+    check(enterTwo.compareIDs == [pB.id, pA.id], "单引擎态再勾选第 2 个引擎应进入 2 引擎并行对照")
+    let enterThree = CompareEngineSelection.toggle(profileID: pC.id, compareIDs: enterTwo.compareIDs, activeSingleID: enterTwo.activeSingleID, availableIDs: avail)
+    check(enterThree.compareIDs == [pB.id, pA.id, pC.id], "继续勾选第 3 个引擎应进入 3 引擎并行对照")
+    let cappedFourth = CompareEngineSelection.toggle(profileID: pD.id, compareIDs: enterThree.compareIDs, activeSingleID: enterThree.activeSingleID, availableIDs: avail)
+    check(cappedFourth.compareIDs == [pB.id, pA.id, pC.id], "已满 3 个时再点第 4 个不得静默顶掉已有选择")
+    let backToSingle = CompareEngineSelection.toggle(profileID: pB.id, compareIDs: enterTwo.compareIDs, activeSingleID: enterTwo.activeSingleID, availableIDs: avail)
+    check(backToSingle.activeSingleID == pA.id && backToSingle.compareIDs.isEmpty, "从 2 引擎取消勾选剩余 1 个时应自动归一为单引擎态并切换主引擎")
 }

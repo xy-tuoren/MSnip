@@ -29,23 +29,32 @@ struct MSnipOptionItem {
     }
 }
 
-/// 弹窗底部固定动作条（如「切回单引擎模式」「清空翻译历史」）
+/// 弹窗底部固定动作条（如「切回单引擎模式」「清空翻译历史」，也可作为同高度静态提示）
 struct MSnipOptionFooterAction {
     let title: String
     let symbol: String?
     let isDestructive: Bool
+    let isEnabled: Bool
     let onAction: () -> Void
 
-    init(title: String, symbol: String? = nil, isDestructive: Bool = false, onAction: @escaping () -> Void) {
+    init(
+        title: String,
+        symbol: String? = nil,
+        isDestructive: Bool = false,
+        isEnabled: Bool = true,
+        onAction: @escaping () -> Void = {}
+    ) {
         self.title = title
         self.symbol = symbol
         self.isDestructive = isDestructive
+        self.isEnabled = isEnabled
         self.onAction = onAction
     }
 }
 
 /// 全软件统一的现代下拉选择器弹窗（与 `LanguagePickerPopover` / `ProviderAddAndPresetPopover` 视觉一致）
 /// - 支持单选下拉（引擎 / 导出格式 / 历史 / 模型列表）与常驻多选清单（多引擎并行对照）；
+/// - 尺寸在弹出前一次性锁定，多选勾选与搜索过滤绝不改变 `popover.contentSize`，避免 AppKit 实时动画错位；
 /// - 自动跟随浅色 / 深色主题，支持键盘 `↑ / ↓ / ↩ / Esc`，关窗即清空内容与回调，保持零内存驻留。
 @MainActor
 final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
@@ -68,7 +77,9 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
     private var isSearchable = false
     private var searchPlaceholder: String = L("搜索…")
     private var popoverWidth: CGFloat = 220
+    private var fixedListHeight: CGFloat = 60
     private var maxListHeight: CGFloat = 288
+    private var hasFooterSlot = false
 
     private var allItems: [MSnipOptionItem] = []
     private var filteredIndices: [Int] = []
@@ -79,16 +90,15 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
     private var currentFooter: MSnipOptionFooterAction?
     private var onSelectSingle: ((Int, MSnipOptionItem) -> Void)?
     private var onToggleMulti: ((Int, MSnipOptionItem) -> Void)?
+    private var onDidClose: (() -> Void)?
 
-    private var rootView: OptionPopoverRootView?
     private var headerBadgeLabel: NSTextField?
     private var searchField: NSTextField?
-    private var scrollView: NSScrollView?
     private var tableView: OptionPopoverTableView?
     private var emptyLabel: NSTextField?
-    private var footerDivider: NSView?
     private var footerRowView: OptionFooterRowView?
 
+    private var isClosing = false
     private var currentAnchorID: ObjectIdentifier?
     private var lastClosedAnchorID: ObjectIdentifier?
     private var lastClosedUptime: TimeInterval = 0
@@ -101,12 +111,13 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
     }
 
     var isShown: Bool { popover.isShown }
+    var isActive: Bool { popover.isShown && !isClosing }
 
     func closeIfShown() {
         if popover.isShown { popover.performClose(nil) }
     }
 
-    /// 弹出单选下拉列表（点击即选中并收起）
+    /// 弹出单选下拉列表（点击即选中并无闪烁收起）
     func showSingleSelect(
         anchoredTo anchor: NSView,
         preferredEdge: NSRectEdge = .maxY,
@@ -120,6 +131,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         footer: MSnipOptionFooterAction? = nil,
         minWidth: CGFloat? = nil,
         maxWidth: CGFloat = 340,
+        onDidClose: (() -> Void)? = nil,
         onSelect: @escaping (Int, MSnipOptionItem) -> Void
     ) {
         if shouldConsumeToggleBounce(for: anchor) { return }
@@ -135,12 +147,14 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         self.allItems = items
         self.showLeadingGutter = items.contains { $0.isSelected || $0.symbol != nil }
         self.currentFooter = footer
+        self.hasFooterSlot = (footer != nil)
         self.onSelectSingle = onSelect
+        self.onDidClose = onDidClose
         self.maxListHeight = searchable ? 260 : 288
         present(anchoredTo: anchor, preferredEdge: preferredEdge, minWidth: minWidth, maxWidth: maxWidth)
     }
 
-    /// 弹出多选对照清单（点击行实时切换勾选状态，保持弹窗展开以便连续选择）
+    /// 弹出多选对照清单（点击行实时切换勾选状态，尺寸全程锁定不抖动）
     func showMultiSelect(
         anchoredTo anchor: NSView,
         preferredEdge: NSRectEdge = .maxY,
@@ -150,8 +164,9 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         maxSelection: Int? = nil,
         itemsProvider: @escaping () -> [MSnipOptionItem],
         footerProvider: (() -> MSnipOptionFooterAction?)? = nil,
-        minWidth: CGFloat = 248,
-        maxWidth: CGFloat = 320,
+        minWidth: CGFloat = 256,
+        maxWidth: CGFloat = 330,
+        onDidClose: (() -> Void)? = nil,
         onToggle: @escaping (Int, MSnipOptionItem) -> Void
     ) {
         if shouldConsumeToggleBounce(for: anchor) { return }
@@ -168,7 +183,9 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         self.footerProvider = footerProvider
         self.allItems = itemsProvider()
         self.currentFooter = footerProvider?()
+        self.hasFooterSlot = (footerProvider != nil)
         self.onToggleMulti = onToggle
+        self.onDidClose = onDidClose
         self.maxListHeight = 280
         present(anchoredTo: anchor, preferredEdge: preferredEdge, minWidth: minWidth, maxWidth: maxWidth)
     }
@@ -187,24 +204,44 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         return false
     }
 
+    private var headerAreaHeight: CGFloat {
+        guard let t = headerTitle, !t.isEmpty else { return 0 }
+        return (headerSubtitle?.isEmpty == false ? 44 : 30) + 1
+    }
+
+    private var listTopY: CGFloat {
+        headerAreaHeight + (isSearchable ? 44 : 5)
+    }
+
     private func present(anchoredTo anchor: NSView, preferredEdge: NSRectEdge, minWidth: CGFloat?, maxWidth: CGFloat) {
-        let baseMinW = minWidth ?? max(164, min(anchor.bounds.width, maxWidth))
+        let baseMinW = minWidth ?? max(168, min(anchor.bounds.width, maxWidth))
         popoverWidth = computeIdealWidth(minWidth: baseMinW, maxWidth: maxWidth)
         filteredIndices = Array(allItems.indices)
         highlightedRow = -1
 
+        let rowStep: CGFloat = 31 // 30pt 行高 + 1pt 行间距
+        let rawListH: CGFloat = allItems.isEmpty ? 42 : CGFloat(allItems.count) * rowStep
+        fixedListHeight = isSearchable
+            ? min(max(rawListH, 124), maxListHeight)
+            : min(rawListH, maxListHeight)
+        let totalH: CGFloat = hasFooterSlot
+            ? (listTopY + fixedListHeight + 4 + 36)
+            : (listTopY + fixedListHeight + 5)
+
         let vc = NSViewController()
-        let root = OptionPopoverRootView(frame: NSRect(x: 0, y: 0, width: popoverWidth, height: 100))
+        let root = OptionPopoverRootView(frame: NSRect(x: 0, y: 0, width: popoverWidth, height: totalH))
+        root.autoresizesSubviews = false
         root.wantsLayer = true
         root.layer?.backgroundColor = ResultTheme.cgColor(isDark ? GeekTheme.cardBg : MSnipUITheme.cardSolid, dark: isDark)
         vc.view = root
-        self.rootView = root
 
         buildContent(in: root)
-        relayoutContent()
+        refreshDynamicContent()
 
         popover.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+        popover.contentSize = NSSize(width: popoverWidth, height: totalH)
         popover.contentViewController = vc
+        isClosing = false
         currentAnchorID = ObjectIdentifier(anchor)
 
         #if DEBUG
@@ -321,8 +358,8 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
             searchField = sf
         }
 
-        // 3) 滚动选项表
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: listTopY, width: W, height: 60))
+        // 3) 固定几何的滚动选项表
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: listTopY, width: W, height: fixedListHeight))
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
         scroll.hasVerticalScroller = true
@@ -348,7 +385,6 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         tv.onCancel = { [weak self] in self?.closeIfShown() }
         scroll.documentView = tv
         root.addSubview(scroll)
-        scrollView = scroll
         tableView = tv
 
         let empty = NSTextField(labelWithString: emptyMessage)
@@ -356,70 +392,49 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         empty.textColor = isDark ? GeekTheme.inkMuted : MSnipUITheme.inkMuted
         empty.alignment = .center
         empty.isHidden = true
+        GeekTheme.placeCentered(empty, x: 12, width: W - 24, centerY: listTopY + fixedListHeight * 0.5)
         root.addSubview(empty)
         emptyLabel = empty
 
-        // 4) 底部动作分割线与动作行（按需显隐）
-        let fDiv = NSView(frame: .zero)
-        fDiv.wantsLayer = true
-        fDiv.layer?.backgroundColor = dividerCG
-        fDiv.isHidden = true
-        root.addSubview(fDiv)
-        footerDivider = fDiv
+        // 4) 固定底部动作槽（存在时高度恒定，切换状态绝不改变弹窗高度）
+        if hasFooterSlot {
+            let fY = listTopY + fixedListHeight + 4
+            let fDiv = NSView(frame: NSRect(x: 0, y: fY, width: W, height: 1))
+            fDiv.wantsLayer = true
+            fDiv.layer?.backgroundColor = dividerCG
+            root.addSubview(fDiv)
 
-        let fRow = OptionFooterRowView(dark: isDark)
-        fRow.isHidden = true
-        fRow.onClick = { [weak self] in self?.triggerFooterAction() }
-        root.addSubview(fRow)
-        footerRowView = fRow
+            let fRow = OptionFooterRowView(dark: isDark)
+            fRow.frame = NSRect(x: 0, y: fY + 3, width: W, height: 30)
+            fRow.onClick = { [weak self] in self?.triggerFooterAction() }
+            root.addSubview(fRow)
+            footerRowView = fRow
+        }
     }
 
-    private var headerAreaHeight: CGFloat {
-        guard let t = headerTitle, !t.isEmpty else { return 0 }
-        return (headerSubtitle?.isEmpty == false ? 44 : 30) + 1
-    }
-
-    private var listTopY: CGFloat {
-        headerAreaHeight + (isSearchable ? 44 : 5)
-    }
-
-    private func relayoutContent() {
-        guard let root = rootView, let scroll = scrollView, let tv = tableView else { return }
-        let W = popoverWidth
-        let rowStep: CGFloat = 31 // 30pt 行高 + 1pt 行间距
+    private func refreshDynamicContent() {
         let hasItems = !filteredIndices.isEmpty
-        let rawListH: CGFloat = hasItems ? CGFloat(filteredIndices.count) * rowStep : 42
-        let listH = min(rawListH, maxListHeight)
-        let listY = listTopY
-
-        scroll.frame = NSRect(x: 0, y: listY, width: W, height: listH)
-        tv.tableColumns.first?.width = W
         if let empty = emptyLabel {
             empty.isHidden = hasItems
             empty.stringValue = (isSearchable && !(searchField?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true))
                 ? L("没有匹配的选项")
                 : emptyMessage
-            GeekTheme.placeCentered(empty, x: 12, width: W - 24, centerY: listY + listH * 0.5)
         }
-
-        var totalH = listY + listH + 5
-        if let footer = currentFooter, let fDiv = footerDivider, let fRow = footerRowView {
-            let fY = listY + listH + 4
-            fDiv.frame = NSRect(x: 0, y: fY, width: W, height: 1)
-            fDiv.isHidden = false
-            fRow.configure(title: footer.title, symbol: footer.symbol, isDestructive: footer.isDestructive)
-            fRow.frame = NSRect(x: 0, y: fY + 3, width: W, height: 30)
-            fRow.isHidden = false
-            totalH = fY + 36
-        } else {
-            footerDivider?.isHidden = true
-            footerRowView?.isHidden = true
+        if let fRow = footerRowView {
+            if let footer = currentFooter {
+                fRow.configure(
+                    title: footer.title,
+                    symbol: footer.symbol,
+                    isDestructive: footer.isDestructive,
+                    isEnabled: footer.isEnabled
+                )
+                fRow.isHidden = false
+            } else {
+                fRow.isHidden = true
+            }
         }
-
         updateHeaderBadge()
-        root.frame = NSRect(x: 0, y: 0, width: W, height: totalH)
-        popover.contentSize = NSSize(width: W, height: totalH)
-        tv.reloadData()
+        tableView?.reloadData()
     }
 
     private func updateHeaderBadge() {
@@ -429,6 +444,15 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         badge.textColor = count >= 2
             ? (isDark ? GeekTheme.accent : MSnipUITheme.accent)
             : (isDark ? GeekTheme.inkMuted : MSnipUITheme.inkMuted)
+    }
+
+    /// 选中条目或触发底部动作时立即收起，避免 150ms 淡出期间父窗口重排带动子弹窗跳位
+    private func closeImmediately() {
+        isClosing = true
+        let prevAnim = popover.animates
+        popover.animates = false
+        popover.performClose(nil)
+        popover.animates = prevAnim
     }
 
     // MARK: - 交互与键盘导航
@@ -449,17 +473,18 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
             if let fProvider = footerProvider {
                 currentFooter = fProvider()
             }
-            relayoutContent()
+            refreshDynamicContent()
         } else {
             let callback = onSelectSingle
-            popover.performClose(nil)
+            closeImmediately()
             callback?(origIdx, item)
         }
     }
 
     private func triggerFooterAction() {
-        guard let action = currentFooter?.onAction else { return }
-        popover.performClose(nil)
+        guard let footer = currentFooter, footer.isEnabled else { return }
+        let action = footer.onAction
+        closeImmediately()
         action()
     }
 
@@ -499,7 +524,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
             }
         }
         highlightedRow = filteredIndices.isEmpty ? -1 : 0
-        relayoutContent()
+        refreshDynamicContent()
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -538,16 +563,20 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
     // MARK: - NSPopoverDelegate（零驻留清理）
 
     func popoverWillClose(_ notification: Notification) {
+        isClosing = true
         lastClosedAnchorID = currentAnchorID
         lastClosedUptime = ProcessInfo.processInfo.systemUptime
     }
 
     func popoverDidClose(_ notification: Notification) {
+        let closedCallback = onDidClose
         popover.contentViewController = nil
         resetState()
+        closedCallback?()
     }
 
     private func resetState() {
+        isClosing = false
         currentAnchorID = nil
         allItems.removeAll()
         filteredIndices.removeAll()
@@ -555,227 +584,14 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         itemsProvider = nil
         footerProvider = nil
         currentFooter = nil
+        hasFooterSlot = false
         onSelectSingle = nil
         onToggleMulti = nil
-        rootView = nil
+        onDidClose = nil
         headerBadgeLabel = nil
         searchField = nil
-        scrollView = nil
         tableView = nil
         emptyLabel = nil
-        footerDivider = nil
         footerRowView = nil
-    }
-}
-
-// MARK: - 内部轻量绘制视图
-
-private final class OptionPopoverRootView: NSView {
-    override var isFlipped: Bool { true }
-}
-
-private final class OptionSearchGlyph: NSView {
-    let tint: NSColor
-    override var isFlipped: Bool { true }
-    init(tint: NSColor) { self.tint = tint; super.init(frame: .zero) }
-    @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
-    override func draw(_ dirtyRect: NSRect) {
-        GeekTheme.drawSymbol("magnifyingglass", pointSize: 12.0, weight: .semibold, in: bounds, alpha: 0.88, tint: tint)
-    }
-}
-
-private final class OptionPopoverTableView: NSTableView {
-    var onRowClicked: ((Int) -> Void)?
-    var onMoveHighlight: ((Int) -> Void)?
-    var onConfirmHighlight: (() -> Void)?
-    var onCancel: (() -> Void)?
-
-    override var acceptsFirstResponder: Bool { true }
-
-    override func mouseDown(with event: NSEvent) {
-        let r = row(at: convert(event.locationInWindow, from: nil))
-        if r >= 0 { onRowClicked?(r) }
-    }
-
-    override func keyDown(with event: NSEvent) {
-        switch event.keyCode {
-        case 125: onMoveHighlight?(1)      // ↓
-        case 126: onMoveHighlight?(-1)     // ↑
-        case 36, 76, 49: onConfirmHighlight?() // ↩ / 空格
-        case 53: onCancel?()               // Esc
-        default: super.keyDown(with: event)
-        }
-    }
-}
-
-private final class OptionRowView: NSView {
-    let item: MSnipOptionItem
-    let multiSelect: Bool
-    let showLeadingGutter: Bool
-    let keyboardFocused: Bool
-    let dark: Bool
-    private var hovered = false { didSet { if oldValue != hovered { needsDisplay = true } } }
-    override var isFlipped: Bool { true }
-
-    init(item: MSnipOptionItem, multiSelect: Bool, showLeadingGutter: Bool, keyboardFocused: Bool, dark: Bool) {
-        self.item = item
-        self.multiSelect = multiSelect
-        self.showLeadingGutter = showLeadingGutter
-        self.keyboardFocused = keyboardFocused
-        self.dark = dark
-        super.init(frame: .zero)
-        self.toolTip = item.subtitle.map { $0.isEmpty ? item.title : "\(item.title) · \($0)" } ?? item.title
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
-    }
-
-    @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
-    override func resetCursorRects() { if item.isEnabled { addCursorRect(bounds, cursor: .pointingHand) } }
-    override func mouseEntered(with event: NSEvent) { if item.isEnabled { hovered = true } }
-    override func mouseExited(with event: NSEvent) { hovered = false }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let r = bounds.insetBy(dx: 6, dy: 1.5)
-        let accent = dark ? GeekTheme.accent : MSnipUITheme.accent
-        let showHover = hovered || keyboardFocused
-
-        if item.isEnabled && (item.isSelected || showHover) {
-            let p = CGPath(roundedRect: r, cornerWidth: 7.0, cornerHeight: 7.0, transform: nil)
-            let fill: NSColor
-            if item.isSelected && !multiSelect {
-                fill = dark ? GeekTheme.accentSoft : MSnipUITheme.activeSoftFill
-            } else if showHover {
-                fill = dark ? GeekTheme.controlHover : MSnipUITheme.hoverFill
-            } else {
-                fill = (dark ? GeekTheme.accentSoft : MSnipUITheme.activeSoftFill).withAlphaComponent(dark ? 0.11 : 0.08)
-            }
-            ctx.setFillColor(fill.cgColor)
-            ctx.addPath(p)
-            ctx.fillPath()
-        }
-
-        var leftX: CGFloat = showLeadingGutter ? 32 : 14
-        if multiSelect {
-            let boxSize: CGFloat = 14
-            let boxRect = CGRect(x: 13, y: round((bounds.height - boxSize) * 0.5), width: boxSize, height: boxSize)
-            let boxPath = CGPath(roundedRect: boxRect, cornerWidth: 4.0, cornerHeight: 4.0, transform: nil)
-            if item.isSelected {
-                ctx.setFillColor(accent.cgColor)
-                ctx.addPath(boxPath)
-                ctx.fillPath()
-                GeekTheme.drawSymbol("checkmark", pointSize: 8.5, weight: .bold, in: boxRect, alpha: 1.0, tint: .white)
-            } else {
-                let stroke = showHover
-                    ? accent.withAlphaComponent(0.65)
-                    : (dark ? GeekTheme.borderStrong : MSnipUITheme.borderStrong)
-                ctx.setStrokeColor(stroke.cgColor)
-                ctx.setLineWidth(1.1)
-                ctx.addPath(boxPath)
-                ctx.strokePath()
-            }
-            leftX = 33
-        } else if item.isSelected {
-            GeekTheme.drawSymbol("checkmark", pointSize: 11.0, weight: .bold, in: CGRect(x: 13, y: 0, width: 14, height: bounds.height), alpha: 1.0, tint: accent)
-        } else if let sym = item.symbol {
-            let tint = item.isEnabled ? (dark ? GeekTheme.inkSecondary : MSnipUITheme.inkSecondary) : (dark ? GeekTheme.inkMuted : MSnipUITheme.inkMuted)
-            GeekTheme.drawSymbol(sym, pointSize: 11.5, weight: .medium, in: CGRect(x: 13, y: 0, width: 15, height: bounds.height), alpha: 0.9, tint: tint)
-        }
-
-        let titleColor: NSColor
-        if !item.isEnabled {
-            titleColor = dark ? GeekTheme.inkMuted : MSnipUITheme.inkMuted
-        } else if item.isSelected {
-            titleColor = accent
-        } else {
-            titleColor = dark ? GeekTheme.inkPrimary : MSnipUITheme.inkPrimary
-        }
-
-        let titleFont = NSFont.systemFont(ofSize: 12.5, weight: item.isSelected ? .semibold : .medium)
-        var maxTitleRight = bounds.width - 14
-        if let sub = item.subtitle, !sub.isEmpty {
-            let subFont = NSFont.systemFont(ofSize: 10.5, weight: .regular)
-            let subW = GeekTheme.measureTextWidth(sub, font: subFont)
-            let titleW = GeekTheme.measureTextWidth(item.title, font: titleFont)
-            if leftX + min(titleW, 176) + 10 + subW <= bounds.width - 12 {
-                GeekTheme.drawText(
-                    sub,
-                    in: CGRect(x: bounds.width - subW - 14, y: 0, width: subW + 2, height: bounds.height),
-                    font: subFont,
-                    color: dark ? GeekTheme.inkMuted : MSnipUITheme.inkMuted,
-                    align: .right
-                )
-                maxTitleRight = bounds.width - subW - 22
-            }
-        }
-        GeekTheme.drawText(
-            item.title,
-            in: CGRect(x: leftX, y: 0, width: max(36, maxTitleRight - leftX), height: bounds.height),
-            font: titleFont,
-            color: titleColor
-        )
-    }
-}
-
-private final class OptionFooterRowView: NSView {
-    let dark: Bool
-    var onClick: (() -> Void)?
-    private var title: String = ""
-    private var symbol: String?
-    private var isDestructive = false
-    private var hovered = false { didSet { if oldValue != hovered { needsDisplay = true } } }
-    override var isFlipped: Bool { true }
-
-    init(dark: Bool) {
-        self.dark = dark
-        super.init(frame: .zero)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
-    }
-
-    @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
-
-    func configure(title: String, symbol: String?, isDestructive: Bool) {
-        self.title = title
-        self.symbol = symbol
-        self.isDestructive = isDestructive
-        needsDisplay = true
-    }
-
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-    override func mouseEntered(with event: NSEvent) { hovered = true }
-    override func mouseExited(with event: NSEvent) { hovered = false }
-    override func mouseDown(with event: NSEvent) {}
-    override func mouseUp(with event: NSEvent) {
-        if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        if hovered {
-            let r = bounds.insetBy(dx: 6, dy: 1.5)
-            let p = CGPath(roundedRect: r, cornerWidth: 7.0, cornerHeight: 7.0, transform: nil)
-            let fill = isDestructive
-                ? (dark ? GeekTheme.danger : MSnipUITheme.danger).withAlphaComponent(0.12)
-                : (dark ? GeekTheme.controlHover : MSnipUITheme.hoverFill)
-            ctx.setFillColor(fill.cgColor)
-            ctx.addPath(p)
-            ctx.fillPath()
-        }
-        let fg: NSColor
-        if isDestructive {
-            fg = hovered ? (dark ? GeekTheme.danger : MSnipUITheme.danger) : (dark ? GeekTheme.inkSecondary : MSnipUITheme.inkSecondary)
-        } else {
-            fg = hovered ? (dark ? GeekTheme.inkPrimary : MSnipUITheme.inkPrimary) : (dark ? GeekTheme.inkSecondary : MSnipUITheme.inkSecondary)
-        }
-        var leftX: CGFloat = 14
-        if let sym = symbol {
-            GeekTheme.drawSymbol(sym, pointSize: 11.0, weight: .medium, in: CGRect(x: 13, y: 0, width: 15, height: bounds.height), alpha: 0.92, tint: fg)
-            leftX = 33
-        }
-        GeekTheme.drawText(
-            title,
-            in: CGRect(x: leftX, y: 0, width: max(40, bounds.width - leftX - 14), height: bounds.height),
-            font: .systemFont(ofSize: 12.0, weight: .medium),
-            color: fg
-        )
     }
 }

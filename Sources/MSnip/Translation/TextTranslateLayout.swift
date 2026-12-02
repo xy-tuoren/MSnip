@@ -272,6 +272,8 @@ extension TextTranslateWindowController {
         }
         updateResultCardSelectionBorder()
         applyWindowTheme(dark: ResultWindowChrome.prefersDarkAppearance)
+        resultsScrollView.contentView.scroll(to: .zero)
+        resultsScrollView.reflectScrolledClipView(resultsScrollView.contentView)
     }
 
     private func makeResultCard(cardKey: String, profileID: UUID?, title: String, isParallel: Bool) -> TranslationResultCardView {
@@ -361,19 +363,25 @@ extension TextTranslateWindowController {
             maxWindowHeight: maxWinH
         )
 
-        // 自动弹性高度：保持窗口顶边锚定不动，向下平滑延展，绝不抢占用户手动拖拽过的尺寸
+        // 自动弹性高度：保持窗口顶边锚定不动，向下平滑延展；下拉弹窗展开期间暂缓改变父窗尺寸，防止 AppKit 子弹窗随父窗原点偏移错位
+        let popoverBlockingResize = MSnipOptionPopover.shared.isActive || LanguagePickerPopover.shared.isShown
         if autoAdjustHeight && !userManuallyResized && abs(win.frame.height - plan.windowHeight) >= 6 {
-            var nextFrame = win.frame
-            let topEdge = nextFrame.maxY
-            nextFrame.size.height = plan.windowHeight
-            nextFrame.origin.y = topEdge - plan.windowHeight
-            if let vf = screen?.visibleFrame {
-                if nextFrame.minY < vf.minY + 12 { nextFrame.origin.y = vf.minY + 12 }
-                if nextFrame.maxY > vf.maxY - 12 { nextFrame.origin.y = vf.maxY - 12 - nextFrame.height }
+            if popoverBlockingResize {
+                pendingAutoHeightAfterPopover = true
+            } else {
+                pendingAutoHeightAfterPopover = false
+                var nextFrame = win.frame
+                let topEdge = nextFrame.maxY
+                nextFrame.size.height = plan.windowHeight
+                nextFrame.origin.y = topEdge - plan.windowHeight
+                if let vf = screen?.visibleFrame {
+                    if nextFrame.minY < vf.minY + 12 { nextFrame.origin.y = vf.minY + 12 }
+                    if nextFrame.maxY > vf.maxY - 12 { nextFrame.origin.y = vf.maxY - 12 - nextFrame.height }
+                }
+                isProgrammaticResize = true
+                win.setFrame(nextFrame.integral, display: true, animate: false)
+                isProgrammaticResize = false
             }
-            isProgrammaticResize = true
-            win.setFrame(nextFrame.integral, display: true, animate: false)
-            isProgrammaticResize = false
         }
 
         let W = root.bounds.width, H = root.bounds.height
