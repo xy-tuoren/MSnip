@@ -476,7 +476,6 @@
 "https://your-api.com（自动补全协议路径）" = "https://your-api.com (API path added automatically)";
 "如 deepseek-chat，或点右侧拉取" = "e.g. deepseek-chat, or click Fetch";
 "拉取" = "Fetch";
-"从当前接口地址自动拉取 /v1/models 可用模型列表" = "Fetch the model list from /v1/models at this endpoint";
 
 /* System/HotKeyConflictScanner.swift */
 "主呼出热键" = "Main shortcut";
@@ -1645,3 +1644,7 @@
 "清空翻译历史" = "Clear History";
 "%@ 字" = "%@ char(s)";
 "将译文直接回填至「%@」的光标或选区处 (⌥↩)" = "Paste translation back into %@ (⌥↩)";
+"从当前接口地址重新拉取 /v1/models 可用模型列表" = "Fetch the model list again from /v1/models at this endpoint";
+"选择已拉取的模型" = "Choose a Fetched Model";
+"还没有拉取过这个接口的模型列表，请点「拉取」" = "No model list fetched for this endpoint yet. Click Fetch";
+"从已拉取的 %@ 个模型中选择" = "Choose from %@ fetched model(s)";

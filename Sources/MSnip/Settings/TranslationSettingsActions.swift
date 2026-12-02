@@ -139,9 +139,13 @@ extension TranslationSettingsWindow {
         appIdRow.isHidden = !primaryNeedsAppId
         apiKeyRow.isHidden = !primaryNeedsKey
         fetchModelsBtn.isHidden = !isLLMKind
-        let nextModelW = isLLMKind ? (fullW - 74) : fullW
+        pickCachedModelBtn.isHidden = !isLLMKind
+        let nextModelW = isLLMKind ? (fullW - 112) : fullW
         modelInputBox.frame.size.width = nextModelW
         modelField.frame.size.width = max(40, nextModelW - 20)
+        pickCachedModelBtn.frame.origin.x = modelInputBox.frame.maxX + 6
+        fetchModelsBtn.frame.origin.x = pickCachedModelBtn.frame.maxX + 6
+        syncCachedModelButton(for: p)
 
         let keyPlaceholder = (isLLMKind && p.isLocalNoKeyEndpoint) ? L("可选（本机/局域网免鉴权可留空）") : L("粘贴 API Key 即可使用")
         apiKeySecureField.setGeekPlaceholder(keyPlaceholder)
@@ -319,6 +323,10 @@ extension TranslationSettingsWindow {
                 let models = try await LLMModelFetcher.fetchModels(profile: prof)
                 guard !Task.isCancelled, self.draft.profiles.indices.contains(self.selectedIndex),
                       self.draft.profiles[self.selectedIndex].id == prof.id else { return }
+                // 记住这次拉到的列表，之后点「▾」直接选，不用再拉取
+                self.draft.profiles[self.selectedIndex].rememberFetchedModels(models)
+                self.persistDraft()
+                self.syncCachedModelButton(for: self.draft.profiles[self.selectedIndex])
                 self.testStatusLabel.setTextWithTooltip(L("✓ 已拉取 %@ 个可用模型，请选择", models.count), color: GeekTheme.emerald)
                 self.presentFetchedModelsMenu(models, currentModel: prof.model)
             } catch {
@@ -327,6 +335,28 @@ extension TranslationSettingsWindow {
                 self.testStatusLabel.setTextWithTooltip("✗ \(error.localizedDescription)", color: GeekTheme.amber)
             }
         }
+    }
+
+    /// 从上次拉取的模型里直接选；接口地址改过或还没拉取过时提示先拉取
+    func onPickCachedModelClicked() {
+        commitCurrentFormEdits()
+        guard draft.profiles.indices.contains(selectedIndex) else { return }
+        let prof = draft.profiles[selectedIndex]
+        let models = prof.cachedModelChoices
+        guard !models.isEmpty else {
+            testStatusLabel.setTextWithTooltip(L("还没有拉取过这个接口的模型列表，请点「拉取」"), color: GeekTheme.inkSecondary)
+            syncCachedModelButton(for: prof)
+            return
+        }
+        presentFetchedModelsMenu(models, currentModel: prof.model)
+    }
+
+    func syncCachedModelButton(for p: TranslationProviderProfile) {
+        let count = p.cachedModelChoices.count
+        pickCachedModelBtn.isEnabled = count > 0
+        pickCachedModelBtn.toolTip = count > 0
+            ? L("从已拉取的 %@ 个模型中选择", count)
+            : L("还没有拉取过这个接口的模型列表，请点「拉取」")
     }
 
     private func presentFetchedModelsMenu(_ models: [String], currentModel: String) {

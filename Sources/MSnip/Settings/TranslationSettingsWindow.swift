@@ -123,6 +123,7 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
     var modelInputBox: GeekInputBox!
     var modelField: NSTextField!
     var fetchModelsBtn: GeekButton!
+    var pickCachedModelBtn: GeekButton!
     var advancedToggleBtn: GeekButton!
     var extra1Row: GeekFlippedView!
     var extraLabel1: NSTextField!
@@ -540,12 +541,17 @@ extension TranslationSettingsWindow {
         modelRow = GeekFlippedView(frame: NSRect(x: 0, y: 0, width: fw, height: 38))
         modelLabel = addRowCaption(L("模型名称"), rowHeight: 38, in: modelRow)
         modelField = NSTextField()
-        let modelW = ctrlW - 74 // 68(拉取) + 6(间距)
+        let modelW = ctrlW - 112 // 32(下拉已拉取的模型) + 68(拉取) + 两处 6 间距
         modelInputBox = GeekInputBox(frame: NSRect(x: ctrlX, y: 4, width: modelW, height: 30), field: modelField, placeholder: L("如 deepseek-chat，或点右侧拉取"), mono: true)
         modelRow.addSubview(modelInputBox)
+        pickCachedModelBtn = GeekButton(title: "", symbol: "chevron.down", style: .subtle)
+        pickCachedModelBtn.setAccessibilityLabel(L("选择已拉取的模型"))
+        pickCachedModelBtn.frame = NSRect(x: ctrlX + modelW + 6, y: 4, width: 32, height: 30)
+        pickCachedModelBtn.onClick = { [weak self] in self?.onPickCachedModelClicked() }
+        modelRow.addSubview(pickCachedModelBtn)
         fetchModelsBtn = GeekButton(title: L("拉取"), symbol: "arrow.clockwise", style: .subtle)
-        fetchModelsBtn.toolTip = L("从当前接口地址自动拉取 /v1/models 可用模型列表")
-        fetchModelsBtn.frame = NSRect(x: ctrlX + modelW + 6, y: 4, width: 68, height: 30)
+        fetchModelsBtn.toolTip = L("从当前接口地址重新拉取 /v1/models 可用模型列表")
+        fetchModelsBtn.frame = NSRect(x: ctrlX + modelW + 44, y: 4, width: 68, height: 30)
         fetchModelsBtn.onClick = { [weak self] in self?.onFetchModelsClicked() }
         modelRow.addSubview(fetchModelsBtn)
 

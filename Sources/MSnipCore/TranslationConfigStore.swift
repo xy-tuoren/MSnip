@@ -15,6 +15,9 @@ public struct TranslationProviderProfile: Codable, Identifiable, Equatable, Send
     public var customHeadersJSON: String
     public var customBodyTemplate: String
     public var customResponsePath: String
+    /// 上次从 `/v1/models` 拉到的模型 ID 及当时的接口地址：设置里点下拉直接选，不用每次重新拉取；接口地址改了就不再显示
+    public var fetchedModels: [String]
+    public var fetchedModelsEndpoint: String
 
     public init(
         id: UUID = UUID(),
@@ -28,7 +31,9 @@ public struct TranslationProviderProfile: Codable, Identifiable, Equatable, Send
         systemPrompt: String = "",
         customHeadersJSON: String = "",
         customBodyTemplate: String = "",
-        customResponsePath: String = ""
+        customResponsePath: String = "",
+        fetchedModels: [String] = [],
+        fetchedModelsEndpoint: String = ""
     ) {
         self.id = id
         self.name = name
@@ -42,6 +47,19 @@ public struct TranslationProviderProfile: Codable, Identifiable, Equatable, Send
         self.customHeadersJSON = customHeadersJSON
         self.customBodyTemplate = customBodyTemplate
         self.customResponsePath = customResponsePath
+        self.fetchedModels = fetchedModels
+        self.fetchedModelsEndpoint = fetchedModelsEndpoint
+    }
+
+    /// 可直接下拉选择的已拉取模型（接口地址与拉取时一致才给出）
+    public var cachedModelChoices: [String] {
+        endpoint.trimmingCharacters(in: .whitespacesAndNewlines) == fetchedModelsEndpoint ? fetchedModels : []
+    }
+
+    /// 记下这次拉到的模型列表与当前接口地址
+    public mutating func rememberFetchedModels(_ models: [String]) {
+        fetchedModels = models
+        fetchedModelsEndpoint = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// 逐字段宽松解码：新版本追加字段、旧版本缺字段或个别字段类型异常都不会让整份配置（含 API Key）解码失败；
@@ -63,6 +81,8 @@ public struct TranslationProviderProfile: Codable, Identifiable, Equatable, Send
         self.customHeadersJSON = text(.customHeadersJSON)
         self.customBodyTemplate = text(.customBodyTemplate)
         self.customResponsePath = text(.customResponsePath)
+        self.fetchedModels = (try? c.decodeIfPresent([String].self, forKey: .fetchedModels)) ?? []
+        self.fetchedModelsEndpoint = text(.fetchedModelsEndpoint)
     }
 
     /// 检查必填鉴权参数是否完备（原生离线、本地 Ollama 及自建 DeepLX 免 Key 即可就绪）

@@ -314,6 +314,18 @@ func testTranslationConfigAndModels() {
     let reloadedNewFields = TranslationSettingsConfig.load(from: tmpURL)
     check(reloadedNewFields.targetLang == .en && reloadedNewFields.autoMergeLineBreaks, "合并断行配置应完整往返持久化")
 
+    // 拉取到的模型列表随配置保存：接口地址不变时可直接下拉选择，改了接口地址就不再给出旧列表；旧配置缺字段时为空
+    var cachedProf = TranslationProviderProfile(name: "DeepSeek", kind: .openAICompatible, endpoint: "https://api.deepseek.com ")
+    cachedProf.rememberFetchedModels(["deepseek-chat", "deepseek-reasoner"])
+    check(cachedProf.cachedModelChoices == ["deepseek-chat", "deepseek-reasoner"], "拉取后可直接下拉选择缓存的模型")
+    if let data = try? JSONEncoder().encode(cachedProf), let back = try? JSONDecoder().decode(TranslationProviderProfile.self, from: data) {
+        check(back.cachedModelChoices == cachedProf.cachedModelChoices, "模型列表缓存应随配置持久化")
+    } else { check(false, "带模型缓存的服务配置应可编解码") }
+    cachedProf.endpoint = "https://api.openai.com"
+    check(cachedProf.cachedModelChoices.isEmpty, "接口地址改了就不再给出旧的模型列表")
+    let legacyProf = try? JSONDecoder().decode(TranslationProviderProfile.self, from: Data("{\"kind\":\"openai_compatible\",\"name\":\"X\"}".utf8))
+    check(legacyProf?.fetchedModels.isEmpty == true && legacyProf?.cachedModelChoices.isEmpty == true, "旧配置缺模型缓存字段时为空")
+
     // 10) 第二期核心单测：任务模式提示词、系统词典查词判定与解析、按内容弹性高度规划、多引擎并行配置持久化
     check(!TranslationTaskMode.translate.requiresLLM && TranslationTaskMode.polish.requiresLLM
           && TranslationTaskMode.grammar.requiresLLM && TranslationTaskMode.explain.requiresLLM,
