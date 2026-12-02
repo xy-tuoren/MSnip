@@ -58,6 +58,7 @@ final class OverlaySession {
         lineWidth: CGFloat,
         colorCopyFormat: ColorCopyFormat,
         showShortcutTips: Bool,
+        autoSnapEnabled: Bool = true,
         textCapsule: Bool = false,
         pinHint: String,
         saveFolderOptions: [QuickSaveFolder] = [],
@@ -89,6 +90,7 @@ final class OverlaySession {
                 lastHistorySelection: Self.lastSelectionByDisplay[snap.displayID],
                 pinHint: pinHint
             )
+            view.autoSnapEnabled = autoSnapEnabled
             view.style.textCapsule = textCapsule
             view.toolbar.textCapsule = textCapsule
             view.toolbar.recordingFormat = recordingFormat
@@ -124,6 +126,10 @@ final class OverlaySession {
                     sibling.colorCopyFormat = fmt
                     sibling.showShortcutTips = showTips
                 }
+            }
+            view.onAutoSnapToggled = { [weak self, weak view] on in
+                guard let self, let view else { return }
+                for sibling in self.views where sibling !== view { sibling.setAutoSnapEnabled(on) }
             }
             view.onRecordingPrefsChanged = { [weak self, weak view] fmt, hud in
                 guard let self, let view else { return }
@@ -348,6 +354,7 @@ struct OverlayAutoSnapState {
     var manualTierIndex: Int?
     var confirmedPoint: CGPoint?
     var hoverDwell = AutoSnapHoverDwell()
+    var stickyTrail = AutoSnapStickyTrail()
     var clickSequence: UInt64 = 0
     var displayedRect: CGRect?
     var activeWindowRect: CGRect?
@@ -382,6 +389,7 @@ struct OverlayAutoSnapState {
         discardHoverProbe()
         stack = []
         index = 0
+        stickyTrail.reset()
         scrollAccumulator = 0
         tierAnchorPoint = nil
         manualTierIndex = nil

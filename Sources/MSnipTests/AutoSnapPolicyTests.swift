@@ -101,4 +101,23 @@ func testAutoSnapPolicy() {
     let distinctTiers = AutoSnapHierarchy([button, window], panel: buttonAtRim)
     check(distinctTiers.stabilizingBoundary(keeping: buttonAtRim, at: stillInside).preferredRect == button,
           "精查明确区分的两个相近层级不能合并")
+
+    // 同一个分组里挪几点，探测有时认出分组、有时只认出整个窗口（系统设置实测）：框不能在两者之间来回换
+    let settingsWin = CGRect(x: 288, y: 168, width: 740, height: 626)
+    let group = CGRect(x: 540, y: 232, width: 468, height: 320)
+    let dot = CGRect(x: 685, y: 300, width: 26, height: 26)
+    var trail = AutoSnapStickyTrail()
+    func shown(_ h: AutoSnapHierarchy, at p: CGPoint) -> CGRect? { trail.resolve(h, at: p).preferredRect }
+    check(shown(AutoSnapHierarchy([settingsWin]), at: CGPoint(x: 640, y: 200)) == settingsWin, "第一个结果直接显示")
+    check(shown(AutoSnapHierarchy([group, settingsWin]), at: CGPoint(x: 640, y: 366)) == group, "移进分组后换成更小的分组")
+    let flipped = trail.resolve(AutoSnapHierarchy([settingsWin]), at: CGPoint(x: 640, y: 410))
+    check(flipped.preferredRect == group && flipped.rects == [group, settingsWin],
+          "仍在分组里时，只认出窗口的结果不能把框换成整个窗口，滚轮仍能切到窗口")
+    check(shown(AutoSnapHierarchy([dot, group, settingsWin]), at: CGPoint(x: 698, y: 313)) == dot, "移到分组里的色点上换成色点")
+    check(shown(AutoSnapHierarchy([settingsWin]), at: CGPoint(x: 760, y: 313)) == group, "离开色点回到分组空白处，退回分组而不是整个窗口")
+    let crossing = CGRect(x: 500, y: 400, width: 200, height: 300)
+    check(shown(AutoSnapHierarchy([crossing, settingsWin]), at: CGPoint(x: 600, y: 450)) == group, "与当前框交叉的结果不采用")
+    check(shown(AutoSnapHierarchy([settingsWin]), at: CGPoint(x: 400, y: 450)) == settingsWin, "离开分组后按新结果显示")
+    trail.reset()
+    check(shown(AutoSnapHierarchy([group, settingsWin]), at: CGPoint(x: 640, y: 410)) == group, "重置（跨窗口）后直接采用新结果")
 }

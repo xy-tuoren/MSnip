@@ -36,8 +36,8 @@ extension TranslationSettingsWindow {
         scroll.documentView = content; page.addSubview(scroll)
         var y: CGFloat = 18
 
-        // 1) 基础（5 行：外观模式、界面语言、开机自启、快捷键提示、保存位置）
-        let baseCard = makeSettingsCard(title: L("基础"), rows: 5, y: y, cardX: cardX, cardW: cardW, in: content)
+        // 1) 基础（6 行：外观模式、界面语言、开机自启、快捷键提示、自动识别、保存位置）
+        let baseCard = makeSettingsCard(title: L("基础"), rows: 6, y: y, cardX: cardX, cardW: cardW, in: content)
 
         modeControls.appearanceSegment = addSegmentRow(
             L("外观模式"), row: 0, width: 276, items: AppAppearanceMode.allCases.map(\.title),
@@ -60,9 +60,14 @@ extension TranslationSettingsWindow {
         }
         loginSwitch = addSwitchRow(L("开机自动启动"), row: 2, in: baseCard) { on in _ = LaunchAtLoginManager.setEnabled(on) }
         tipsSwitch = addSwitchRow(L("截图时显示快捷键提示"), row: 3, in: baseCard) { [weak self] on in self?.onAppConfigMutated? { $0.showShortcutTips = on } }
+        autoSnapSwitch = addSwitchRow(
+            L("截图时自动识别窗口与控件"), row: 4, isOn: true,
+            tip: L("开启时，鼠标移到窗口、按钮或面板上会自动高亮，单击即可选中；关闭后只能拖拽框选。截图时按「开 / 关自动识别」的单键（默认 U）可临时切换，只对本次截图生效"),
+            in: baseCard
+        ) { [weak self] on in self?.onAppConfigMutated? { $0.autoSnapEnabled = on } }
 
-        baseCard.addHairline(atY: rowH * 4)
-        addRowLabel(L("截图保存位置"), y: rowH * 4, height: rowH, in: baseCard)
+        baseCard.addHairline(atY: rowH * 5)
+        addRowLabel(L("截图保存位置"), y: rowH * 5, height: rowH, in: baseCard)
         let chooseBtn = GeekButton(title: L("更改"), style: .subtle)
         let openDirBtn = GeekButton(title: L("打开"), style: .subtle)
         let openW = openDirBtn.widthFitting(atLeast: 56), chooseW = chooseBtn.widthFitting(atLeast: 56)
@@ -73,14 +78,14 @@ extension TranslationSettingsWindow {
         saveDirPathLabel.textColor = GeekTheme.inkSecondary
         saveDirPathLabel.lineBreakMode = .byTruncatingMiddle
         saveDirPathLabel.alignment = .right
-        GeekTheme.placeCentered(saveDirPathLabel, x: 156, width: chooseX - 156 - 12, centerY: rowH * 4 + rowH * 0.5)
+        GeekTheme.placeCentered(saveDirPathLabel, x: 156, width: chooseX - 156 - 12, centerY: rowH * 5 + rowH * 0.5)
         baseCard.addSubview(saveDirPathLabel)
 
-        chooseBtn.frame = NSRect(x: chooseX, y: rowH * 4 + segY, width: chooseW, height: segH)
+        chooseBtn.frame = NSRect(x: chooseX, y: rowH * 5 + segY, width: chooseW, height: segH)
         chooseBtn.onClick = { [weak self] in self?.chooseQuickSaveDirectory() }
         baseCard.addSubview(chooseBtn)
 
-        openDirBtn.frame = NSRect(x: openX, y: rowH * 4 + segY, width: openW, height: segH)
+        openDirBtn.frame = NSRect(x: openX, y: rowH * 5 + segY, width: openW, height: segH)
         openDirBtn.onClick = { [weak self] in
             NSWorkspace.shared.open(ClipboardAndSave.resolveQuickSaveDirectory(preferred: self?.appConfigProvider?().lastSaveDirectory))
         }
@@ -159,6 +164,7 @@ extension TranslationSettingsWindow {
         LaunchAtLoginManager.refreshCache()
         loginSwitch.isOn = LaunchAtLoginManager.isEnabled
         tipsSwitch.isOn = cfg.showShortcutTips
+        autoSnapSwitch.isOn = cfg.autoSnapEnabled
         modeControls.languageSegment?.selectedIndex = MSnipInterfaceLanguage.allCases.firstIndex(of: .current()) ?? 0
         keychainSwitch?.isOn = draft.preferKeychainStorage
         if let oIdx = OCRDefaultPresentation.allCases.firstIndex(of: cfg.ocrPresentation) { modeControls.ocrModeSegment?.selectedIndex = oIdx }

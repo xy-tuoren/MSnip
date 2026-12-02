@@ -298,13 +298,16 @@ extension OverlayView {
             if caliperActive { caliperActive = false }
             if let snap = snapRect ?? confirmedClickTarget(at: anchor) {
                 selectSnap(snap)
-            } else {
+            } else if autoSnapEnabled {
                 let token = autoSnap.cancelToken, click = autoSnap.clickSequence
                 let prior = autoSnap.confirmedPoint == nil ? nil : hoveredAutoRect
-                regionDetector.requestLatestHierarchy(at: anchor, in: snapshot, forClick: true) { [weak self] hierarchy, _ in
+                regionDetector.requestLatestHierarchy(at: anchor, in: snapshot, forClick: true) { [weak self] hierarchy, winRect in
                     guard let self, self.autoSnap.cancelToken == token, self.autoSnap.clickSequence == click,
-                          self.selection == nil, self.dragOp == nil,
-                          let snap = hierarchy.stabilizingBoundary(keeping: prior, at: anchor).preferredRect else { return }
+                          self.selection == nil, self.dragOp == nil else { return }
+                    // 点下选中的框要和悬停时看到的一致，同样不换成更大的外层框
+                    var trail = self.autoSnap.stickyTrail
+                    if !self.isSameSnapWindow(winRect) { trail.reset() }
+                    guard let snap = trail.resolve(hierarchy.stabilizingBoundary(keeping: prior, at: anchor), at: anchor).preferredRect else { return }
                     self.onSelectionActivated?(self)
                     self.selectSnap(snap)
                 }

@@ -40,6 +40,20 @@ public struct AutoSnapHierarchy: Sendable {
         } ?? panelIndex
     }
 
+    /// 改为选中 `rect`：层级里已有同一个框就直接选它，没有就按面积插进去，滚轮仍能切到其他层级
+    public func preferring(_ rect: CGRect) -> Self {
+        var result = self
+        if let i = rects.firstIndex(where: { AutoSnapPolicy.isSameRegion($0, rect) }) {
+            result.preferredIndex = i
+            return result
+        }
+        let area = rect.width * rect.height
+        let i = rects.firstIndex { $0.width * $0.height >= area } ?? rects.endIndex
+        result.rects.insert(rect, at: i)
+        result.preferredIndex = i
+        return result
+    }
+
     public func index(forManualTier tier: Int?) -> Int {
         tier.map { min(max(0, $0), max(0, rects.count - 1)) } ?? preferredIndex
     }
@@ -56,6 +70,39 @@ public struct AutoSnapHierarchy: Sendable {
         result.preferredIndex = result.rects.firstIndex { $0.width * $0.height >= current.width * current.height } ?? result.rects.endIndex
         result.rects.insert(current, at: result.preferredIndex)
         return result
+    }
+}
+
+/// 同一窗口里显示过、且仍包含光标的框，由外到内排列。
+/// 探测结果会随探测点变化：同一个分组里挪几点，可能这次认出分组、下次只认出整个窗口。
+/// 所以光标还在当前框里时，只接受它里面更小的框；更大的外层框和与它交叉的框都不采用。
+/// 光标离开当前框后退回仍包含光标的上一层，同样不往外扩。跨窗口或手动切层时重置。
+public struct AutoSnapStickyTrail: Sendable {
+    public private(set) var rects: [CGRect] = []
+
+    public init() {}
+
+    public mutating func reset(to rect: CGRect? = nil) {
+        rects = rect.map { [$0] } ?? []
+    }
+
+    /// 返回应显示的层级，并记下显示的框
+    public mutating func resolve(_ hierarchy: AutoSnapHierarchy, at point: CGPoint) -> AutoSnapHierarchy {
+        rects.removeAll { !$0.contains(point) }
+        guard let target = hierarchy.preferredRect else { return hierarchy }
+        guard let current = rects.last else {
+            rects = [target]
+            return hierarchy
+        }
+        if AutoSnapPolicy.isSameRegion(target, current) {
+            rects[rects.count - 1] = target
+            return hierarchy
+        }
+        if AutoSnapPolicy.isStrictlyInside(target, current) {
+            rects.append(target)
+            return hierarchy
+        }
+        return hierarchy.preferring(current)
     }
 }
 

@@ -167,11 +167,11 @@ public enum CanvasActionGroup: Int, CaseIterable, Sendable {
     }
 }
 
-/// 截图画布内全部 24 项可自由重绑定的单键动作（中英文输入法通用，冲突自动互换）
+/// 截图画布内全部 25 项可自由重绑定的单键动作（中英文输入法通用，冲突自动互换）
 public enum CanvasAction: String, CaseIterable, Codable, Sendable {
     case copy, quickSave, pin, ocr, translate, longShot, record, cancel
     case rect, arrow, pen, text, step, mosaic, eraser, textCapsule
-    case cornerRadius, backdropOrCoord, snapWindow, caliper, eyedropper, copyCoord, toggleMagnifier, toggleTips
+    case cornerRadius, backdropOrCoord, snapWindow, caliper, eyedropper, copyCoord, toggleMagnifier, toggleTips, toggleAutoSnap
 
     public var group: CanvasActionGroup {
         switch self {
@@ -179,7 +179,7 @@ public enum CanvasAction: String, CaseIterable, Codable, Sendable {
             return .outputAndModes
         case .rect, .arrow, .pen, .text, .step, .mosaic, .eraser, .textCapsule:
             return .annotationTools
-        case .cornerRadius, .backdropOrCoord, .snapWindow, .caliper, .eyedropper, .copyCoord, .toggleMagnifier, .toggleTips:
+        case .cornerRadius, .backdropOrCoord, .snapWindow, .caliper, .eyedropper, .copyCoord, .toggleMagnifier, .toggleTips, .toggleAutoSnap:
             return .inspectionAndAppearance
         }
     }
@@ -192,6 +192,7 @@ public enum CanvasAction: String, CaseIterable, Codable, Sendable {
         case .step: return "n";            case .mosaic: return "m";          case .eraser: return "e";       case .textCapsule: return "k"
         case .cornerRadius: return "b";    case .backdropOrCoord: return "g"; case .snapWindow: return "f";   case .caliper: return "z"
         case .eyedropper: return "i";      case .copyCoord: return "x";       case .toggleMagnifier: return "o"; case .toggleTips: return "h"
+        case .toggleAutoSnap: return "u"
         }
     }
 
@@ -221,6 +222,7 @@ public enum CanvasAction: String, CaseIterable, Codable, Sendable {
         case .copyCoord: return L("复制光标坐标")
         case .toggleMagnifier: return L("显示 / 隐藏取色放大镜")
         case .toggleTips: return L("显示 / 隐藏快捷键提示面板")
+        case .toggleAutoSnap: return L("开 / 关自动识别窗口与控件（仅本次截图）")
         }
     }
 
@@ -232,6 +234,7 @@ public enum CanvasAction: String, CaseIterable, Codable, Sendable {
         case .step: return "1.circle";         case .mosaic: return "checkerboard.rectangle";   case .eraser: return "eraser";       case .textCapsule: return "capsule"
         case .cornerRadius: return "app";      case .backdropOrCoord: return "sun.max"; case .snapWindow: return "macwindow"; case .caliper: return "ruler"
         case .eyedropper: return "eyedropper"; case .copyCoord: return "scope";                 case .toggleMagnifier: return "magnifyingglass"; case .toggleTips: return "questionmark.circle"
+        case .toggleAutoSnap: return "rectangle.dashed"
         }
     }
 

@@ -133,6 +133,7 @@ extension OverlayView {
             case .toggleMagnifier: if !shift && !opt && !isRepeat { magnifierVisibilityOverride = magnifierView.isHidden }
             case .backdropOrCoord: useRelativeCoordinates.toggle()
             case .toggleTips:      showShortcutTips.toggle(); onPrefsChanged?(colorCopyFormat, showShortcutTips)
+            case .toggleAutoSnap:  if !isRepeat { toggleAutoSnapForSession() }
             default:               return false
             }
             return true
@@ -224,8 +225,29 @@ extension OverlayView {
         case .toggleTips:
             showShortcutTips.toggle()
             onPrefsChanged?(colorCopyFormat, showShortcutTips)
+        case .toggleAutoSnap:
+            if !isRepeat { toggleAutoSnapForSession() }
         }
         return true
+    }
+
+    /// 本次截图临时开关自动识别（不改设置），其他屏幕同步
+    private func toggleAutoSnapForSession() {
+        setAutoSnapEnabled(!autoSnapEnabled)
+        onAutoSnapToggled?(autoSnapEnabled)
+        ToastHUD.show(message: autoSnapEnabled ? L("已开启自动识别（仅本次截图）") : L("已关闭自动识别，直接拖拽框选（仅本次截图）"))
+    }
+
+    func setAutoSnapEnabled(_ on: Bool) {
+        guard autoSnapEnabled != on else { return }
+        autoSnapEnabled = on
+        if on {
+            if selection == nil { refreshAutoSnapAtCurrentMouse() }
+        } else {
+            autoSnap.clearTargets()
+            syncGPUChromeLayers()
+        }
+        syncShortcutTipsView()
     }
 
     private func toggleToolShortcut(_ tool: ToolKind) {

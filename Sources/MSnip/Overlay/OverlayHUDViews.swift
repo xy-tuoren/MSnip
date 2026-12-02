@@ -192,10 +192,15 @@ extension OverlayView {
         )
     }
 
+    private var autoSnapTipRow: (key: String, desc: String) {
+        (keyUpper(.toggleAutoSnap), autoSnapEnabled ? L("关闭自动识别") : L("开启自动识别"))
+    }
+
     private func currentShortcutTipRows() -> [(key: String, desc: String)] {
         if isRecordingMode {
             return selection == nil
-                ? [(L("单击 / 拖拽"), L("吸附窗口 / 框选录屏区")), (L("滚轮 / 方向键"), L("切窗口层级 / 1px 微调")), (keyUpper(.record), L("切换回截图模式")), (L("右键 / Esc"), L("退出录屏"))]
+                ? [autoSnapEnabled ? (L("单击 / 拖拽"), L("吸附窗口 / 框选录屏区")) : (L("拖拽"), L("框选录屏区")),
+                   (L("滚轮 / 方向键"), L("切窗口层级 / 1px 微调")), autoSnapTipRow, (keyUpper(.record), L("切换回截图模式")), (L("右键 / Esc"), L("退出录屏"))]
                 : [(L("↩ / 双击"), L("开始 3-2-1 倒计时录屏")), (L("方向键"), L("1px 微调录屏选区")), ("\(keyUpper(.snapWindow)) / \(keyUpper(.eraser))", L("对齐窗口 / 上次选区")), (keyUpper(.record), L("切换回截图模式")), (L("右键 / Esc"), L("重选录屏区域"))]
         }
         if selection == nil {
@@ -207,7 +212,8 @@ extension OverlayView {
                 ("\(keyUpper(.ocr)) / \(keyUpper(.translate))", L("识字 / 原位翻译")),
                 ("\(keyUpper(.longShot)) / \(keyUpper(.record))", L("长截图 / 录视频")),
                 ("\(keyUpper(.eraser)) / \(keyUpper(.snapWindow))", L("上次选区 / 对齐窗口")),
-                (L("滚轮 / 方向键"), L("切层级 / 1px 微调"))
+                (L("滚轮 / 方向键"), L("切层级 / 1px 微调")),
+                autoSnapTipRow
             ]
         }
         let tools = [keyUpper(.rect), keyUpper(.arrow), keyUpper(.pen), keyUpper(.text), keyUpper(.mosaic), keyUpper(.eraser)].joined(separator: " ")
@@ -235,7 +241,7 @@ extension OverlayView {
         }
 
         let hideKey = keyUpper(.toggleTips)
-        let sig = "\(isRecordingMode)|\(selection != nil)|\(hideKey)|\(keyUpper(.copy))\(keyUpper(.caliper))\(keyUpper(.copyCoord))\(keyUpper(.backdropOrCoord))\(keyUpper(.toggleMagnifier))\(keyUpper(.pin))\(keyUpper(.quickSave))\(keyUpper(.ocr))\(keyUpper(.translate))\(keyUpper(.longShot))\(keyUpper(.record))\(keyUpper(.eraser))\(keyUpper(.snapWindow))\(keyUpper(.rect))\(keyUpper(.arrow))\(keyUpper(.pen))\(keyUpper(.text))\(keyUpper(.mosaic))"
+        let sig = "\(isRecordingMode)|\(selection != nil)|\(autoSnapEnabled)|\(keyUpper(.toggleAutoSnap))|\(hideKey)|\(keyUpper(.copy))\(keyUpper(.caliper))\(keyUpper(.copyCoord))\(keyUpper(.backdropOrCoord))\(keyUpper(.toggleMagnifier))\(keyUpper(.pin))\(keyUpper(.quickSave))\(keyUpper(.ocr))\(keyUpper(.translate))\(keyUpper(.longShot))\(keyUpper(.record))\(keyUpper(.eraser))\(keyUpper(.snapWindow))\(keyUpper(.rect))\(keyUpper(.arrow))\(keyUpper(.pen))\(keyUpper(.text))\(keyUpper(.mosaic))"
         let cardSize = shortcutTipsView.updateContentIfNeeded(signature: sig, rows: { currentShortcutTipRows() }, hideKey: hideKey)
         let m = safeOverlayMargins()
 

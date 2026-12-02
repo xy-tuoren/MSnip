@@ -48,6 +48,8 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     var onStyleChanged: ((Int, CGFloat) -> Void)?
     var onCapsuleChanged: ((Bool) -> Void)?
     var onPrefsChanged: ((ColorCopyFormat, Bool) -> Void)?
+    /// 截图中按键临时开关自动识别后通知其他屏幕同步（不写入设置）
+    var onAutoSnapToggled: ((Bool) -> Void)?
     var onRecordingPrefsChanged: ((RecordingFormat, Bool) -> Void)?
     var onRecordingModeChanged: ((Bool) -> Void)?
     var onGlowStrengthChanged: ((CGFloat) -> Void)?
@@ -73,6 +75,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         onFinishTranslateWindow = nil; onOpenTranslationSettings = nil; onStartLongShot = nil
         onStartRecording = nil; onCancel = nil; onStyleChanged = nil; onCapsuleChanged = nil
         onPrefsChanged = nil; onRecordingPrefsChanged = nil; onRecordingModeChanged = nil; onGlowStrengthChanged = nil
+        onAutoSnapToggled = nil
     }
 
     func keyUpper(_ action: CanvasAction) -> String {
@@ -87,6 +90,8 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     var lastMousePoint: CGPoint?
     var colorCopyFormat: ColorCopyFormat { didSet { syncMagnifierView() } }
     var showShortcutTips: Bool { didSet { syncShortcutTipsView() } }
+    /// 悬停时自动高亮窗口与控件；关闭后只能拖拽框选，单击不会选中（设置里的默认值，截图中可按键临时切换）
+    var autoSnapEnabled = true
     var lastHistorySelection: CGRect?
     var activeSideSlider: OverlaySideSliderMode?
     var isSaveMenuVisible = false

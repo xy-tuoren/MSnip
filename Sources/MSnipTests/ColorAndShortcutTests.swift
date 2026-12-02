@@ -143,14 +143,14 @@ func testShortcutPresetsOverridesAndCanvasSwap() {
     let legacyDecoded = try? JSONDecoder().decode(HotKeyPreset.self, from: Data("\"cmd12\"".utf8))
     check(legacyDecoded == .optASD, "旧版抢占浏览器的 cmd12 配置解码时应平滑迁移至推荐双键 optASD")
 
-    // 3) 画布内 24 项单键重绑定与冲突自动互换（保证全表无重复键位）
+    // 3) 画布内 25 项单键重绑定与冲突自动互换（保证全表无重复键位）
     var customMap: [String: String] = [:]
     let swapped = CanvasAction.bind(key: "a", to: .ocr, in: &customMap)
     check(swapped == .arrow, "将识字 T 改为已占用的 A 时应与箭头自动互换")
     check((customMap[CanvasAction.ocr.rawValue] ?? "t") == "a", "识字应更新为 a")
     check((customMap[CanvasAction.arrow.rawValue] ?? "a") == "t", "原箭头应互换为 t")
     let allResolved = Set(CanvasAction.allCases.map { customMap[$0.rawValue] ?? $0.defaultKey })
-    check(allResolved.count == CanvasAction.allCases.count, "自动互换后 24 项画布动作单键必须保持两两不冲突双射")
+    check(allResolved.count == CanvasAction.allCases.count, "自动互换后 25 项画布动作单键必须保持两两不冲突双射")
 
     // 4) 全局热键冲突检测引擎（MSnip 内部 / macOS 系统 / Carbon 独占 / 运行中第三方软件 / 通用快捷键 / 推荐零冲突键）
     let optA = KeyCombo(keyCode: 0, carbonModifiers: 2048)       // ⌥A

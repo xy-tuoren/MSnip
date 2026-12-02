@@ -193,7 +193,7 @@ MSnip lives in the menu bar and stays out of the Dock, with zero third-party dep
 
 - **Context-aware paste for AI terminals**: copy a capture and press `⌘V` in a supported terminal (including IDE terminals) to paste a temporary PNG path for Claude Code or Codex; in chat apps, browsers and Finder, `⌘V` pastes the image or file as expected.
 - **Smart snapping & capture modes** (`⌥A` to select, click to lock, double-click to copy):
-  - **Smart snapping**: detects the Dock, menu bar, windows, UI controls and visually closed cards while ignoring invisible web / Electron wrapper layers; scroll or press `[` `]` to switch between control, region, window and full screen, or `F` to align to the window underneath;
+  - **Smart snapping**: detects the Dock, menu bar, windows, UI controls and visually closed cards while ignoring invisible web / Electron wrapper layers. While the pointer stays inside the highlighted box, it does not jump to a larger box around it. Scroll or press `[` `]` to switch between control, region, window and full screen, or press `F` to align to the window underneath. You can turn snapping off in Settings › General, or press `U` while capturing to turn it off for that capture;
   - **Single window / delayed / full screen**: `⇧↩` exports a window with its native transparent macOS shadow; `⌥W` (1–60 s countdown ring, click to snap immediately) captures context menus and hover states; `⌥S` captures the current display (copy, save or both);
   - **Styling & export**: top-right knobs adjust corner radius and outer glow (`B` / `G`); exports PNG / JPG / HEIC / AVIF / BMP / TIFF with optional 1× Retina downscaling, filename templates (`MSnip-{date}-{time}-{w}x{h}`), and a bottom-right quick preview card on save or recording finish.
 - **12 annotation tools & one-click privacy redaction**:
@@ -256,6 +256,7 @@ Four built-in global presets or custom bindings; Settings › Shortcuts can scan
 | Key / gesture | Action |
 | :--- | :--- |
 | Move / scroll / `[` `]` | Smart snapping; move between control, region, window and full screen |
+| `U` | Turn smart snapping off / on for this capture (drag to select while it is off) |
 | `Enter` / `C` / double-click | Copy to the clipboard and finish (`⇧⌘C` / `⌥↩` always attach a temporary file path) |
 | `S` / `⌘S` (add `⇧` for Save As) | Save to the default folder / open Save As |
 | `P` | Pin to desktop |

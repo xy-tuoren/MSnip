@@ -19,6 +19,13 @@ extension OverlayView {
     /// 首帧、跨窗和系统栏立即出框。同一窗口内由落点精查提交切换，避免临时窗口框抢占高亮。
     func updateAutoSnap(at localPoint: CGPoint, previousPoint: CGPoint? = nil, immediate: Bool = false, fastWindowOnly: Bool? = nil) {
         guard selection == nil else { return }
+        guard autoSnapEnabled else {
+            if !autoSnap.stack.isEmpty || autoSnap.displayedRect != nil {
+                autoSnap.clearTargets()
+                syncGPUChromeLayers()
+            }
+            return
+        }
         let now = ProcessInfo.processInfo.systemUptime
         let dist = previousPoint.map { hypot(localPoint.x - $0.x, localPoint.y - $0.y) } ?? 0
         if previousPoint != nil && !immediate {
@@ -50,6 +57,7 @@ extension OverlayView {
             autoSnap.discardHoverProbe()
             autoSnap.activeWindowRect = fast.winRect
             autoSnap.confirmedPoint = fast.isComplete ? localPoint : nil
+            autoSnap.stickyTrail.reset(to: fast.hierarchy.preferredRect)
             applyDetectedSnapStack(fast.hierarchy, animated: !crossedWindow)
         }
         if fast.isComplete || fastWindowOnly == true { return }
@@ -85,7 +93,11 @@ extension OverlayView {
                   self.autoSnap.cancelToken == token, seq > self.autoSnap.appliedSeq,
                   let live = self.lastMousePoint else { return }
             let current = self.autoSnap.confirmedPoint == nil ? nil : self.hoveredAutoRect
-            let stable = refined.stabilizingBoundary(keeping: current, at: live)
+            let sameWindow = self.isSameSnapWindow(winRect)
+            // 同一窗口里光标还在当前框内时不换成更大的外层框（见 AutoSnapStickyTrail）；真正落位后才记下
+            var trail = self.autoSnap.stickyTrail
+            if !sameWindow { trail.reset() }
+            let stable = trail.resolve(refined.stabilizingBoundary(keeping: current, at: live), at: live)
             guard let target = stable.preferredRect,
                   AutoSnapPolicy.refinedResultMayApply(target: target, queryPoint: localPoint, livePoint: live, current: current) else { return }
             self.autoSnap.appliedSeq = seq
@@ -95,16 +107,19 @@ extension OverlayView {
                 self.scheduleTrailingSnapSettle(after: delay)
                 return
             }
-            let sameWindow: Bool = {
-                switch (self.autoSnap.activeWindowRect, winRect) {
-                case (nil, nil): return true
-                case (let a?, let b?): return Self.isSameRegion(a, b, tol: 8)
-                default: return false
-                }
-            }()
+            self.autoSnap.stickyTrail = trail
             self.autoSnap.confirmedPoint = localPoint
             self.autoSnap.activeWindowRect = winRect
             self.applyDetectedSnapStack(stable, animated: sameWindow)
+        }
+    }
+
+    /// 探测结果所在窗口是否就是当前高亮所在的窗口
+    func isSameSnapWindow(_ winRect: CGRect?) -> Bool {
+        switch (autoSnap.activeWindowRect, winRect) {
+        case (nil, nil): return true
+        case (let a?, let b?): return Self.isSameRegion(a, b, tol: 8)
+        default: return false
         }
     }
 
@@ -165,6 +180,7 @@ extension OverlayView {
         autoSnap.manualTierIndex = nextIdx
         autoSnap.tierAnchorPoint = lastMousePoint
         if let target = hoveredAutoRect {
+            autoSnap.stickyTrail.reset(to: target)
             glideDisplayedSnap(to: target, kind: .tierChange)
         }
     }

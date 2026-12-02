@@ -205,6 +205,8 @@
 "切换全应用窗口、悬浮通知与暂存架的外观主题（也可点击右上角一键切换）" = "Theme for all MSnip windows, notifications and the Shelf (also switchable from the top-right button)";
 "开机自动启动" = "Launch at login";
 "截图时显示快捷键提示" = "Show shortcut tips while capturing";
+"截图时自动识别窗口与控件" = "Auto-detect windows and controls while capturing";
+"开启时，鼠标移到窗口、按钮或面板上会自动高亮，单击即可选中；关闭后只能拖拽框选。截图时按「开 / 关自动识别」的单键（默认 U）可临时切换，只对本次截图生效" = "When on, windows, buttons and panels under the pointer are highlighted and a click selects them. When off, drag to select an area. While capturing, press the Toggle auto-detect key (U by default) to switch it for that capture only";
 "截图保存位置" = "Save location";
 "更改" = "Change";
 "打开" = "Open";
@@ -740,6 +742,7 @@
 "复制光标坐标" = "Copy pointer coordinates";
 "显示 / 隐藏取色放大镜" = "Show / hide magnifier";
 "显示 / 隐藏快捷键提示面板" = "Show / hide shortcut tips";
+"开 / 关自动识别窗口与控件（仅本次截图）" = "Toggle auto-detect of windows and controls (this capture only)";
 
 /* MSnipCore/TranslationModels.swift */
 "Google Gemini 原生 (/v1beta/models)" = "Google Gemini native (/v1beta/models)";
@@ -1197,6 +1200,12 @@
 "长截图 / 录视频" = "Scrolling capture / record";
 "上次选区 / 对齐窗口" = "Last area / snap to window";
 "切层级 / 1px 微调" = "Change layer / nudge 1px";
+"关闭自动识别" = "Turn off auto-detect";
+"开启自动识别" = "Turn on auto-detect";
+"拖拽" = "Drag";
+"框选录屏区" = "Select area";
+"已开启自动识别（仅本次截图）" = "Auto-detect on (this capture only)";
+"已关闭自动识别，直接拖拽框选（仅本次截图）" = "Auto-detect off. Drag to select an area (this capture only)";
 "复制截图并退出" = "Copy and exit";
 "贴图 / 一键快存" = "Pin / Quick Save";
 "框 箭 笔 字 马赛克 橡皮" = "Shape, arrow, pen, text, mosaic, eraser";
