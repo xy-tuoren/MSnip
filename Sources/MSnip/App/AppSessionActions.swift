@@ -384,6 +384,11 @@ extension AppController {
             loaded.closeWindow()
             return
         }
+        // 外部取词读不到自己的窗口：识字结果等窗口里选中的文字直接从焦点文本框或左图实况文本读取
+        if frontApp == nil, let text = Self.keyWindowSelectedText() {
+            textTranslateController.present(initialText: text, anchorPoint: anchorPoint)
+            return
+        }
         // 上一次取词与剪贴板还原还没结束（连按快捷键、按键自动重复）时忽略这次触发
         guard SelectionTextGrabber.reserve() else { return }
         Task { @MainActor [weak self] in
@@ -396,6 +401,23 @@ extension AppController {
                 anchorPoint: anchorPoint
             )
         }
+    }
+
+    /// 先取焦点文本框的选区，没有再取窗口内实况文本图上的划选；跳过单行输入框的字段编辑器，避免把密钥框里选中的内容送去翻译
+    private static func keyWindowSelectedText() -> String? {
+        guard let window = NSApp.keyWindow else { return nil }
+        if let textView = window.firstResponder as? NSTextView, !textView.isFieldEditor {
+            let selected = (textView.string as NSString).substring(with: textView.selectedRange())
+            if !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return selected }
+        }
+        return window.contentView.flatMap(liveTextSelection)
+    }
+
+    private static func liveTextSelection(in view: NSView) -> String? {
+        if let live = view as? LiveTextImageView {
+            return live.selectedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : live.selectedText
+        }
+        return view.subviews.lazy.compactMap(liveTextSelection).first
     }
     @objc func startTranslateReplace(_ sender: Any? = nil) {
         let fromMenu = (sender is NSMenuItem)
