@@ -9,10 +9,15 @@ enum SelectionAXReader {
         case text(String), unavailable, blocked
     }
 
-    enum CopyMenuProbe {
+    enum MenuItemProbe {
         case enabled(AXUIElement), disabled, unavailable
 
-        var availability: SelectionGestureFilter.CopyMenuAvailability {
+        var item: AXUIElement? {
+            if case .enabled(let item) = self { return item }
+            return nil
+        }
+
+        var availability: SelectionGestureFilter.MenuCommandAvailability {
             switch self {
             case .enabled:     return .enabled
             case .disabled:    return .disabled
@@ -24,8 +29,8 @@ enum SelectionAXReader {
     private static let timeout: Float = 0.06
     private static let ancestryAttributes = [kAXRoleAttribute, kAXSubroleAttribute, kAXParentAttribute,
                                              "AXContainsProtectedContent"] as CFArray
-    private static let menuItemCopyAttributes = [kAXMenuItemCmdCharAttribute, kAXMenuItemCmdModifiersAttribute,
-                                                 kAXEnabledAttribute] as CFArray
+    private static let menuItemShortcutAttributes = [kAXMenuItemCmdCharAttribute, kAXMenuItemCmdModifiersAttribute,
+                                                     kAXEnabledAttribute] as CFArray
 
     static func read(pid: pid_t, at point: CGPoint? = nil) async -> Result {
         guard pid > 0, AXIsProcessTrusted(), !Task.isCancelled else { return .blocked }
@@ -90,8 +95,36 @@ enum SelectionAXReader {
         return CGRect(origin: origin, size: size)
     }
 
-    /// 只扫描顶栏前几个菜单的一级项查找标准「拷贝 (`⌘C`)」菜单项（优先第 3 位「编辑」，跳过书签/历史大菜单，异步执行不阻塞主线程）
-    static func probeCopyMenuItem(pid: pid_t) -> CopyMenuProbe {
+    /// 鼠标位置下元素的 AX 角色（判断目标是不是本机的文字元素；远程桌面、虚拟机画面在本机只是像素，没有文字元素）
+    static func elementRole(pid: pid_t, at point: CGPoint) -> String? {
+        guard pid > 0, AXIsProcessTrusted() else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, timeout)
+        var element: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &element) == .success,
+              let element else { return nil }
+        AXUIElementSetMessagingTimeout(element, timeout)
+        return attribute(kAXRoleAttribute, of: element) as? String
+    }
+
+    /// 键盘焦点所在元素的 AX 角色（快捷键取词与回填时按焦点判断，而不是鼠标位置）
+    static func focusedElementRole(pid: pid_t) -> String? {
+        guard pid > 0, AXIsProcessTrusted() else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, timeout)
+        var focused = asElement(attribute(kAXFocusedUIElementAttribute, of: app))
+        if focused == nil, let systemFocus = asElement(attribute(kAXFocusedUIElementAttribute, of: AXUIElementCreateSystemWide())) {
+            var owner: pid_t = 0
+            if AXUIElementGetPid(systemFocus, &owner) == .success, owner == pid { focused = systemFocus }
+        }
+        guard let focused else { return nil }
+        AXUIElementSetMessagingTimeout(focused, timeout)
+        return attribute(kAXRoleAttribute, of: focused) as? String
+    }
+
+    /// 只扫描顶栏前几个菜单的一级项，查找快捷键为 `⌘<key>`（不带其他修饰键）的标准菜单项，如「拷贝」`C`、「粘贴」`V`。
+    /// 优先第 3 位「编辑」，跳过书签 / 历史这类大菜单；跨进程查询，放在非主执行器上调用
+    static func probeMenuItem(pid: pid_t, commandKey: String) -> MenuItemProbe {
         guard pid > 0, AXIsProcessTrusted() else { return .unavailable }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, timeout)
@@ -112,10 +145,10 @@ enum SelectionAXReader {
             for item in items.prefix(40) {
                 AXUIElementSetMessagingTimeout(item, timeout)
                 var values: CFArray?
-                guard AXUIElementCopyMultipleAttributeValues(item, menuItemCopyAttributes, [], &values) == .success,
+                guard AXUIElementCopyMultipleAttributeValues(item, menuItemShortcutAttributes, [], &values) == .success,
                       let attrs = values as? [AnyObject], attrs.count == 3 else { continue }
-                guard let cmdChar = attrs[0] as? String, cmdChar.uppercased() == "C" else { continue }
-                // 0 (kAXMenuItemModifierNone) 表示纯 ⌘C；排除 ⇧⌘C / ⌥⌘C / ⌃⌘C 与无 ⌘ 项
+                guard let cmdChar = attrs[0] as? String, cmdChar.uppercased() == commandKey.uppercased() else { continue }
+                // 0 (kAXMenuItemModifierNone) 表示只按 ⌘；排除 ⇧⌘ / ⌥⌘ / ⌃⌘ 组合（如「粘贴并匹配样式」）与不带 ⌘ 的项
                 let mods = (attrs[1] as? NSNumber)?.uint32Value ?? 0
                 guard mods == 0 else { continue }
                 let enabled = (attrs[2] as? NSNumber)?.boolValue ?? true
@@ -125,7 +158,7 @@ enum SelectionAXReader {
         return .unavailable
     }
 
-    /// 零键盘事件触发目标应用的原生「拷贝」菜单项
+    /// 不发键盘事件，直接触发目标应用的菜单项（如「拷贝」「粘贴」）
     @discardableResult
     static func pressMenuItem(_ item: AXUIElement) -> Bool {
         AXUIElementSetMessagingTimeout(item, timeout)

@@ -493,52 +493,40 @@ func testTranslationConfigAndModels() {
           && !SelectionGestureFilter.allowsClipboardBubbleFallback(forBundleID: "com.1password.1password"),
           "悬浮译标无损兜底应放行终端与 Electron，排除访达、画布软件与密码管理器")
 
-    // 11.5) 远程桌面 / 虚拟机排除、顶栏拷贝菜单策略与未知进程熔断器（#27）
-    let blockedRemoteApps = [
-        "com.microsoft.rdc.macos", "com.apple.ScreenSharing", "com.apple.RemoteDesktop",
-        "com.todesk.mac", "com.oray.sunloginclient", "com.carriez.flutter_hbb",
-        "com.rustdesk.RustDesk", "com.philandro.anydesk", "com.teamviewer.TeamViewer",
-        "com.realvnc.vncviewer", "com.p5sys.jump.mac.viewer", "tv.parsec.www",
-        "com.moonlight-stream.Moonlight", "com.nomachine.nxdock", "com.citrix.receiver.icaviewer.mac",
-        "com.parallels.desktop.console", "com.vmware.fusion", "com.vmware.horizon",
-        "com.omnissa.horizon.client.mac", "com.utmapp.UTM", "org.virtualbox.app.VirtualBoxVM",
-        "com.alibaba.wuying", "com.valvesoftware.steam"
-    ]
-    for bid in blockedRemoteApps {
-        check(SelectionGestureFilter.isRemoteOrVirtualBundleID(bid)
-              && !SelectionGestureFilter.allowsClipboardBubbleFallback(forBundleID: bid)
-              && SelectionGestureFilter.bubbleCopyStrategy(forBundleID: bid, copyMenu: .enabled) == .skip,
-              "远程桌面或虚拟机 \(bid) 必须彻底跳过悬浮译标剪贴板兜底")
-    }
-    check(!SelectionGestureFilter.isRemoteOrVirtualBundleID("com.example.wordcount")
-          && !SelectionGestureFilter.isRemoteOrVirtualBundleID("com.example.nordcloud")
-          && !SelectionGestureFilter.isRemoteOrVirtualBundleID("com.google.Chrome"),
-          "包含 rdc 等巧合子串的普通应用不得被误判为远程桌面")
-    check(SelectionGestureFilter.bubbleCopyStrategy(forBundleID: "com.google.Chrome", copyMenu: .disabled) == .skip
-          && SelectionGestureFilter.bubbleCopyStrategy(forBundleID: "com.google.Chrome", copyMenu: .enabled) == .menuPressThenKeyFallback
-          && SelectionGestureFilter.bubbleCopyStrategy(forBundleID: "com.tencent.xinWeChat", copyMenu: .enabled) == .menuPressThenKeyFallback
-          && SelectionGestureFilter.bubbleCopyStrategy(forBundleID: "com.example.CustomReader", copyMenu: .enabled) == .menuPressOnly
-          && SelectionGestureFilter.bubbleCopyStrategy(forBundleID: "com.example.UnknownRemote", copyMenu: .unavailable) == .skip
-          && SelectionGestureFilter.bubbleCopyStrategy(forBundleID: "net.kovidgoyal.kitty", copyMenu: .unavailable) == .keyFallbackOnly
-          && SelectionGestureFilter.bubbleCopyStrategy(forBundleID: "com.example.CustomReader", copyMenu: .enabled, circuitBroken: true) == .skip,
-          "悬浮译标取词策略应遵循禁用即停、未知应用仅零按键 AXPress、无菜单不盲发 ⌘C、无菜单终端保留兜底")
-
-    var breaker = SelectionFallbackCircuitBreaker(threshold: 2)
-    let unknownID = "com.example.UnknownVDI"
-    check(!breaker.isTripped(pid: 42, bundleID: unknownID), "初始不应触发熔断")
-    breaker.record(pid: 42, bundleID: unknownID, clipboardChanged: false)
-    check(!breaker.isTripped(pid: 42, bundleID: unknownID), "单次无变化不应熔断")
-    breaker.record(pid: 42, bundleID: unknownID, clipboardChanged: false)
-    check(breaker.isTripped(pid: 42, bundleID: unknownID), "未知进程连续 2 次无变化后应触发熔断")
-    breaker.record(pid: 42, bundleID: unknownID, clipboardChanged: true)
-    check(!breaker.isTripped(pid: 42, bundleID: unknownID), "剪贴板出现有效变化后应解除熔断")
-    breaker.record(pid: 99, bundleID: "com.mitchellh.ghostty", clipboardChanged: false)
-    breaker.record(pid: 99, bundleID: "com.mitchellh.ghostty", clipboardChanged: false)
-    check(!breaker.isTripped(pid: 99, bundleID: "com.mitchellh.ghostty"), "已知安全终端/浏览器不受未知进程熔断影响")
-    breaker.record(pid: 42, bundleID: unknownID, clipboardChanged: false)
-    breaker.record(pid: 42, bundleID: unknownID, clipboardChanged: false)
-    breaker.reset()
-    check(!breaker.isTripped(pid: 42, bundleID: unknownID), "重置熔断器后应清空历史计数")
+    // 11.5) 借剪贴板复制 / 粘贴时只在目标是文字元素时合成按键（#27：远程桌面会把合成的 ⌘C 转发成裸字符 c）
+    let cursorID = "com.todesktop.230313mzl4w4u92"
+    check(SelectionGestureFilter.allowsClipboardBubbleFallback(forBundleID: cursorID)
+          && SelectionGestureFilter.allowsClipboardBubbleFallback(forBundleID: "com.netease.uuremote"),
+          "悬浮译标兜底不再按远程软件名单排除，Cursor（包名含 todesk 子串）不能被误伤")
+    check(SelectionGestureFilter.isTextElementRole("AXTextArea")
+          && SelectionGestureFilter.isTextElementRole("AXTextField")
+          && SelectionGestureFilter.isTextElementRole("AXStaticText")
+          && !SelectionGestureFilter.isTextElementRole("AXGroup")
+          && !SelectionGestureFilter.isTextElementRole("AXImage")
+          && !SelectionGestureFilter.isTextElementRole("AXWebArea")
+          && !SelectionGestureFilter.isTextElementRole(nil),
+          "只有文本区、输入框与静态文字算文字元素；画布、图片、整页网页区域不算")
+    check(SelectionGestureFilter.allowsSyntheticCommandKey(bundleID: "com.mitchellh.ghostty", targetRole: nil)
+          && SelectionGestureFilter.allowsSyntheticCommandKey(bundleID: cursorID, targetRole: "AXGroup")
+          && SelectionGestureFilter.allowsSyntheticCommandKey(bundleID: "com.example.Reader", targetRole: "AXStaticText")
+          && !SelectionGestureFilter.allowsSyntheticCommandKey(bundleID: "com.netease.uuremote", targetRole: "AXImage")
+          && !SelectionGestureFilter.allowsSyntheticCommandKey(bundleID: "com.microsoft.rdc.macos", targetRole: "AXGroup")
+          && !SelectionGestureFilter.allowsSyntheticCommandKey(bundleID: "com.google.Chrome", targetRole: "AXGroup")
+          && !SelectionGestureFilter.allowsSyntheticCommandKey(bundleID: "com.example.Unknown", targetRole: nil),
+          "终端 / 编辑器或文字元素才允许合成 ⌘C / ⌘V；远程画面、网页画布与读不到角色时不发")
+    let plan = SelectionGestureFilter.clipboardCommandPlan
+    check(plan(.enabled, false) == .menuPress
+          && plan(.enabled, true) == .menuPressThenKey
+          && plan(.disabled, true) == .skip
+          && plan(.disabled, false) == .skip
+          && plan(.unavailable, true) == .keyOnly
+          && plan(.unavailable, false) == .skip,
+          "菜单项置灰即放弃；能点菜单先点菜单；没有菜单项时只有允许合成按键才发")
+    // 端到端场景：UU 远程没有「拷贝」菜单、鼠标下是图片 → 放弃；远程桌面有「拷贝」菜单 → 只点菜单不发按键；Ghostty 没有 ⌘C 菜单项 → 发按键
+    check(plan(.unavailable, SelectionGestureFilter.allowsSyntheticCommandKey(bundleID: "com.netease.uuremote", targetRole: "AXImage")) == .skip
+          && plan(.enabled, SelectionGestureFilter.allowsSyntheticCommandKey(bundleID: "com.microsoft.rdc.macos", targetRole: "AXGroup")) == .menuPress
+          && plan(.unavailable, SelectionGestureFilter.allowsSyntheticCommandKey(bundleID: "com.mitchellh.ghostty", targetRole: "AXTextArea")) == .keyOnly,
+          "远程桌面里不合成按键，GPU 终端仍保留 ⌘C 兜底")
 
     let w0 = CGRect(x: 100, y: 100, width: 800, height: 600)
     check(!SelectionGestureFilter.didWindowGeometryChange(before: w0, after: CGRect(x: 101, y: 100, width: 800, height: 600))
