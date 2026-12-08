@@ -492,6 +492,54 @@ func testTranslationConfigAndModels() {
           && !SelectionGestureFilter.allowsClipboardBubbleFallback(forBundleID: "com.figma.Desktop")
           && !SelectionGestureFilter.allowsClipboardBubbleFallback(forBundleID: "com.1password.1password"),
           "悬浮译标无损兜底应放行终端与 Electron，排除访达、画布软件与密码管理器")
+
+    // 11.5) 远程桌面 / 虚拟机排除、顶栏拷贝菜单策略与未知进程熔断器（#27）
+    let blockedRemoteApps = [
+        "com.microsoft.rdc.macos", "com.apple.ScreenSharing", "com.apple.RemoteDesktop",
+        "com.todesk.mac", "com.oray.sunloginclient", "com.carriez.flutter_hbb",
+        "com.rustdesk.RustDesk", "com.philandro.anydesk", "com.teamviewer.TeamViewer",
+        "com.realvnc.vncviewer", "com.p5sys.jump.mac.viewer", "tv.parsec.www",
+        "com.moonlight-stream.Moonlight", "com.nomachine.nxdock", "com.citrix.receiver.icaviewer.mac",
+        "com.parallels.desktop.console", "com.vmware.fusion", "com.vmware.horizon",
+        "com.omnissa.horizon.client.mac", "com.utmapp.UTM", "org.virtualbox.app.VirtualBoxVM",
+        "com.alibaba.wuying", "com.valvesoftware.steam"
+    ]
+    for bid in blockedRemoteApps {
+        check(SelectionGestureFilter.isRemoteOrVirtualBundleID(bid)
+              && !SelectionGestureFilter.allowsClipboardBubbleFallback(forBundleID: bid)
+              && SelectionGestureFilter.bubbleCopyStrategy(forBundleID: bid, copyMenu: .enabled) == .skip,
+              "远程桌面或虚拟机 \(bid) 必须彻底跳过悬浮译标剪贴板兜底")
+    }
+    check(!SelectionGestureFilter.isRemoteOrVirtualBundleID("com.example.wordcount")
+          && !SelectionGestureFilter.isRemoteOrVirtualBundleID("com.example.nordcloud")
+          && !SelectionGestureFilter.isRemoteOrVirtualBundleID("com.google.Chrome"),
+          "包含 rdc 等巧合子串的普通应用不得被误判为远程桌面")
+    check(SelectionGestureFilter.bubbleCopyStrategy(forBundleID: "com.google.Chrome", copyMenu: .disabled) == .skip
+          && SelectionGestureFilter.bubbleCopyStrategy(forBundleID: "com.google.Chrome", copyMenu: .enabled) == .menuPressThenKeyFallback
+          && SelectionGestureFilter.bubbleCopyStrategy(forBundleID: "com.tencent.xinWeChat", copyMenu: .enabled) == .menuPressThenKeyFallback
+          && SelectionGestureFilter.bubbleCopyStrategy(forBundleID: "com.example.CustomReader", copyMenu: .enabled) == .menuPressOnly
+          && SelectionGestureFilter.bubbleCopyStrategy(forBundleID: "com.example.UnknownRemote", copyMenu: .unavailable) == .skip
+          && SelectionGestureFilter.bubbleCopyStrategy(forBundleID: "net.kovidgoyal.kitty", copyMenu: .unavailable) == .keyFallbackOnly
+          && SelectionGestureFilter.bubbleCopyStrategy(forBundleID: "com.example.CustomReader", copyMenu: .enabled, circuitBroken: true) == .skip,
+          "悬浮译标取词策略应遵循禁用即停、未知应用仅零按键 AXPress、无菜单不盲发 ⌘C、无菜单终端保留兜底")
+
+    var breaker = SelectionFallbackCircuitBreaker(threshold: 2)
+    let unknownID = "com.example.UnknownVDI"
+    check(!breaker.isTripped(pid: 42, bundleID: unknownID), "初始不应触发熔断")
+    breaker.record(pid: 42, bundleID: unknownID, clipboardChanged: false)
+    check(!breaker.isTripped(pid: 42, bundleID: unknownID), "单次无变化不应熔断")
+    breaker.record(pid: 42, bundleID: unknownID, clipboardChanged: false)
+    check(breaker.isTripped(pid: 42, bundleID: unknownID), "未知进程连续 2 次无变化后应触发熔断")
+    breaker.record(pid: 42, bundleID: unknownID, clipboardChanged: true)
+    check(!breaker.isTripped(pid: 42, bundleID: unknownID), "剪贴板出现有效变化后应解除熔断")
+    breaker.record(pid: 99, bundleID: "com.mitchellh.ghostty", clipboardChanged: false)
+    breaker.record(pid: 99, bundleID: "com.mitchellh.ghostty", clipboardChanged: false)
+    check(!breaker.isTripped(pid: 99, bundleID: "com.mitchellh.ghostty"), "已知安全终端/浏览器不受未知进程熔断影响")
+    breaker.record(pid: 42, bundleID: unknownID, clipboardChanged: false)
+    breaker.record(pid: 42, bundleID: unknownID, clipboardChanged: false)
+    breaker.reset()
+    check(!breaker.isTripped(pid: 42, bundleID: unknownID), "重置熔断器后应清空历史计数")
+
     let w0 = CGRect(x: 100, y: 100, width: 800, height: 600)
     check(!SelectionGestureFilter.didWindowGeometryChange(before: w0, after: CGRect(x: 101, y: 100, width: 800, height: 600))
           && SelectionGestureFilter.didWindowGeometryChange(before: w0, after: CGRect(x: 120, y: 100, width: 800, height: 600))

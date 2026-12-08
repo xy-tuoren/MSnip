@@ -42,6 +42,7 @@ final class SelectionBubbleController: NSObject {
     private var pendingApp: NSRunningApplication?
     private var pendingAnchor: NSPoint = .zero
     private var isContextMenuOpen = false
+    private var fallbackBreaker = SelectionFallbackCircuitBreaker()
 
     func syncEnabled(_ enabled: Bool) {
         isFeatureEnabled = enabled
@@ -75,6 +76,7 @@ final class SelectionBubbleController: NSObject {
 
     private func teardownAll() {
         dismissImmediate()
+        fallbackBreaker.reset()
         if let m = dragMonitor { NSEvent.removeMonitor(m); dragMonitor = nil }
     }
 
@@ -165,14 +167,33 @@ final class SelectionBubbleController: NSObject {
                     }
                 }
                 // 2) AX 不透明应用（Ghostty / Warp / xterm.js 终端 / Electron / PDF）：
-                //    校验窗口未移动缩放后，走瞬态无损 ⌘C 读取并立即还原原剪贴板
+                //    校验窗口未移动缩放、非远程桌面/虚拟机，先探测顶栏「拷贝 (⌘C)」菜单可用态并优先零按键 AXPress，
+                //    杜绝在远程桌面或未知应用里盲发合成 ⌘C 导致远端误打出裸字符 `c`
                 guard !sawBlocked,
+                      !fallbackBreaker.isTripped(pid: start.pid, bundleID: start.bundleID),
                       SelectionGestureFilter.allowsClipboardBubbleFallback(forBundleID: start.bundleID),
                       clicks >= 2 || dragDist >= 10,
                       sourceApp(for: start.pid, allowOptionHeld: allowOpt) != nil else { return }
                 let afterFrame = SelectionAXReader.focusedWindowFrame(pid: start.pid)
                 guard !SelectionGestureFilter.didWindowGeometryChange(before: prior.windowFrame, after: afterFrame) else { return }
-                if let grabbed = await SelectionTextGrabber.copySelectionForBubble(waitModifiers: start.optionHeld || allowOpt),
+                let menuProbe = await Task.detached(priority: .userInitiated) {
+                    SelectionAXReader.probeCopyMenuItem(pid: start.pid)
+                }.value
+                guard sourceApp(for: start.pid, allowOptionHeld: allowOpt) != nil else { return }
+                let strategy = SelectionGestureFilter.bubbleCopyStrategy(
+                    forBundleID: start.bundleID,
+                    copyMenu: menuProbe.availability,
+                    circuitBroken: fallbackBreaker.isTripped(pid: start.pid, bundleID: start.bundleID)
+                )
+                guard strategy != .skip else { return }
+                let copyMenuItem: AXUIElement? = if case .enabled(let item) = menuProbe { item } else { nil }
+                let outcome = await SelectionTextGrabber.copySelectionForBubble(
+                    strategy: strategy,
+                    copyMenuItem: copyMenuItem,
+                    waitModifiers: start.optionHeld || allowOpt
+                )
+                fallbackBreaker.record(pid: start.pid, bundleID: start.bundleID, clipboardChanged: outcome.clipboardChanged)
+                if let grabbed = outcome.text,
                    let app = sourceApp(for: start.pid, allowOptionHeld: true),
                    SelectionGestureFilter.isValidBubbleSelection(grabbed) {
                     showBubble(text: grabbed.trimmingCharacters(in: .whitespacesAndNewlines), sourceApp: app, near: anchor)

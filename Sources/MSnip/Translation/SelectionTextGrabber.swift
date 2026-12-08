@@ -104,15 +104,42 @@ enum SelectionTextGrabber {
         return copied.text
     }
 
-    /// 供悬浮译标在 AX 不透明应用（如 Ghostty / Warp / xterm.js 终端 / Electron）中使用的紧凑无损取词
-    static func copySelectionForBubble(waitModifiers: Bool) async -> String? {
-        guard reserve() else { return nil }
+    struct BubbleCopyOutcome {
+        let text: String?
+        let clipboardChanged: Bool
+    }
+
+    /// 供悬浮译标在 AX 不透明应用中使用的紧凑无损取词：
+    /// 优先零键盘事件触发顶栏「拷贝 (`⌘C`)」菜单项，仅在策略明确允许时回退合成 `⌘C`，避免向远程桌面/未知应用发送裸字符 `c`
+    static func copySelectionForBubble(
+        strategy: SelectionGestureFilter.BubbleCopyStrategy,
+        copyMenuItem: AXUIElement?,
+        waitModifiers: Bool
+    ) async -> BubbleCopyOutcome {
+        guard strategy != .skip, reserve() else { return BubbleCopyOutcome(text: nil, clipboardChanged: false) }
+        let menuTarget: AXUIElement?
+        let allowKeyFallback: Bool
+        switch strategy {
+        case .skip:
+            isBusy = false
+            return BubbleCopyOutcome(text: nil, clipboardChanged: false)
+        case .menuPressOnly:
+            menuTarget = copyMenuItem
+            allowKeyFallback = false
+        case .menuPressThenKeyFallback:
+            menuTarget = copyMenuItem
+            allowKeyFallback = true
+        case .keyFallbackOnly:
+            menuTarget = nil
+            allowKeyFallback = true
+        }
         let copied = await copyViaControlledCommand(
             selectAllFirst: false, waitModifiers: waitModifiers,
-            waitSeconds: 0.16, lateWatchSeconds: 0.35
+            waitSeconds: 0.16, lateWatchSeconds: 0.35,
+            menuItem: menuTarget, allowKeyFallback: allowKeyFallback
         )
         if !copied.watchingLateCopy { isBusy = false }
-        return copied.text
+        return BubbleCopyOutcome(text: copied.text, clipboardChanged: copied.clipboardChanged)
     }
 
     /// 统一受控复制通道（划词兜底、悬浮译标与原地替换共用，消除重复异步状态机）；`watchingLateCopy` 为真时由迟到观察任务还原剪贴板并释放 `isBusy`
@@ -120,8 +147,10 @@ enum SelectionTextGrabber {
         selectAllFirst: Bool,
         waitModifiers: Bool,
         waitSeconds: Double = copyWaitSeconds,
-        lateWatchSeconds: Double = lateCopyWatchSeconds
-    ) async -> (text: String?, watchingLateCopy: Bool) {
+        lateWatchSeconds: Double = lateCopyWatchSeconds,
+        menuItem: AXUIElement? = nil,
+        allowKeyFallback: Bool = true
+    ) async -> (text: String?, clipboardChanged: Bool, watchingLateCopy: Bool) {
         let pb = NSPasteboard.general
         let ownedByMSnip = SmartClipboardProjectionManager.shared.beginTransientPasteboardBorrow()
         let snapshot: [PasteboardItemSnapshot]? = ownedByMSnip ? nil : snapshotPasteboard(pb)
@@ -129,9 +158,31 @@ enum SelectionTextGrabber {
         if !ownedByMSnip && snapshot == nil {
             SmartClipboardProjectionManager.shared.endTransientPasteboardBorrow(restoreOwnedProjection: false)
             MSnipLog.info(.translation, "Selection grab skipped ⌘C fallback: clipboard too large to restore")
-            return (nil, false)
+            return (nil, false, false)
         }
         let beforeCount = pb.changeCount
+        if let menuItem, !selectAllFirst {
+            if SelectionAXReader.pressMenuItem(menuItem),
+               await waitForChange(of: pb, from: beforeCount, seconds: min(0.11, waitSeconds)) {
+                let grabbed = pb.string(forType: .string).flatMap { s in
+                    s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : s
+                }
+                finishBorrow(pb, owned: ownedByMSnip, snapshot: snapshot, changed: true)
+                return (grabbed, true, false)
+            }
+            if !allowKeyFallback {
+                Task { @MainActor in
+                    let late = await waitForChange(of: pb, from: beforeCount, seconds: min(0.25, lateWatchSeconds))
+                    finishBorrow(pb, owned: ownedByMSnip, snapshot: snapshot, changed: late)
+                    isBusy = false
+                }
+                return (nil, false, true)
+            }
+        }
+        guard allowKeyFallback else {
+            finishBorrow(pb, owned: ownedByMSnip, snapshot: snapshot, changed: false)
+            return (nil, false, false)
+        }
         if waitModifiers { await waitForPhysicalModifiersRelease() }
         if selectAllFirst {
             postSyntheticCommandKey(kVK_ANSI_A)
@@ -144,7 +195,7 @@ enum SelectionTextGrabber {
                 s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : s
             }
             finishBorrow(pb, owned: ownedByMSnip, snapshot: snapshot, changed: true)
-            return (grabbed, false)
+            return (grabbed, true, false)
         }
         // 慢的应用（Electron / Java）可能在超时后才写入：继续观察一会儿，写入了就还原，不让它覆盖用户的剪贴板
         Task { @MainActor in
@@ -153,7 +204,7 @@ enum SelectionTextGrabber {
             if late { MSnipLog.info(.translation, "Selection grab restored clipboard after a late ⌘C write") }
             isBusy = false
         }
-        return (nil, true)
+        return (nil, false, true)
     }
 
     private static func waitForChange(of pb: NSPasteboard, from count: Int, seconds: Double) async -> Bool {

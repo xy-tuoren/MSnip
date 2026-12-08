@@ -463,6 +463,21 @@ public enum SelectionGestureFilter {
     AXCloseButton AXMinimizeButton AXZoomButton AXFullScreenButton AXIncrementor AXColorWell AXDockItem
     """.wordSet
 
+    /// 顶栏「编辑 › 拷贝 (`⌘C`)」菜单项探测状态
+    public enum CopyMenuAvailability: Equatable, Sendable {
+        case enabled
+        case disabled
+        case unavailable
+    }
+
+    /// 悬浮译标在 AX 读不到选区时的剪贴板取词策略
+    public enum BubbleCopyStrategy: Equatable, Sendable {
+        case skip
+        case menuPressOnly
+        case menuPressThenKeyFallback
+        case keyFallbackOnly
+    }
+
     /// 不参与无损复制兜底的纯文件管理/画布/系统控制类应用（仍保留纯 AX 划词，杜绝拖文件或画布误触 `⌘C`）
     private static let clipboardFallbackExcludedBundleIDs: Set<String> = """
     com.apple.finder com.apple.systempreferences com.apple.dock com.apple.launchpad.launcher \
@@ -471,9 +486,52 @@ public enum SelectionGestureFilter {
     com.apple.logic10 org.blenderfoundation.blender com.pixelmatorteam.pixelmator.x
     """.wordSet
 
+    /// 远程桌面、虚拟机、屏幕串流与云游戏客户端：本地拖远程窗口或双击时绝不可发送合成 `⌘C`（远端可能丢弃 ⌘ 修饰键打出裸字符 `c`）
+    private static let remoteOrVirtualExactBundleIDs: Set<String> = """
+    com.apple.screensharing com.apple.remotedesktop com.microsoft.rdc.macos \
+    com.microsoft.rdc.osx.beta com.microsoft.rdc.mac com.carriez.flutter_hbb \
+    com.p5sys.jump.mac.viewer com.p5sys.jump.mac.viewer.web tv.parsec.www \
+    com.valvesoftware.steam com.nvidia.gfnpc.mall com.vmware.horizon \
+    com.omnissa.horizon.client.mac com.citrix.receiver.icaviewer.mac com.lemonmojo.royaltsx.app
+    """.wordSet
+
+    private static let remoteOrVirtualBundleSegments: Set<String> = """
+    rdc rdp vnc utm qemu scrcpy parsec citrix oray crossover whisky steam
+    """.wordSet
+
+    private static let remoteOrVirtualBundleKeywords = """
+    screensharing remotedesktop todesk sunlogin rustdesk anydesk teamviewer vncviewer \
+    realvnc tigervnc jumpdesktop moonlight-stream nomachine splashtop parallels vmware \
+    virtualbox wuying sangfor deskreen geforcenow
+    """.wordList
+
+    /// 已知安全且常规文本场景可能需要 `⌘C` 兜底的浏览器、聊天、笔记与办公/阅读类应用
+    private static let keyboardCopySafeBundleIDs: Set<String> = """
+    com.apple.safari com.google.chrome com.google.chrome.canary com.google.chrome.beta \
+    com.microsoft.edgemac org.mozilla.firefox org.mozilla.firefoxdeveloperedition \
+    company.thebrowser.browser company.thebrowser.dia com.brave.browser com.vivaldi.vivaldi \
+    com.operasoftware.opera app.zen-browser.zen com.kagi.kagimacos org.chromium.chromium \
+    com.sigmaos.sigmaos.macos com.tencent.xinwechat com.tencent.qq com.alibaba.dingtalkmac \
+    com.electron.lark com.bytedance.lark com.tinyspeck.slackmacgap com.hnc.discord \
+    ru.keepcoder.telegram org.telegram.desktop notion.id md.obsidian abnerworks.typora \
+    com.kingsoft.wpsoffice.mac com.readdle.pdfexpert-mac com.adobe.reader com.adobe.acrobat.pro \
+    org.zotero.zotero com.apple.preview com.apple.notes com.apple.mail com.apple.textedit \
+    com.microsoft.word com.microsoft.excel com.microsoft.powerpoint com.microsoft.outlook \
+    com.microsoft.teams2 us.zoom.xos com.linear com.electron.logseq net.shinyfrog.bear com.craft.craft
+    """.wordSet
+
     public static func isIgnoredChromeRole(_ role: String?) -> Bool {
         guard let role, !role.isEmpty else { return false }
         return ignoredChromeRoles.contains(role)
+    }
+
+    public static func isRemoteOrVirtualBundleID(_ bundleID: String?) -> Bool {
+        guard let raw = bundleID?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return false }
+        let lower = raw.lowercased()
+        if remoteOrVirtualExactBundleIDs.contains(lower) { return true }
+        let segments = lower.split(separator: ".").map(String.init)
+        if segments.contains(where: { remoteOrVirtualBundleSegments.contains($0) }) { return true }
+        return remoteOrVirtualBundleKeywords.contains(where: { lower.contains($0) })
     }
 
     /// 终端与代码编辑器内置终端在运行 TUI（如 Claude Code / tmux / vim）时需按住 `⌥` 拖选，允许仅按 `⌥` 触发划词
@@ -481,13 +539,41 @@ public enum SelectionGestureFilter {
         ClipboardTerminalAdapter.isTerminalBundleID(bundleID) || ClipboardTerminalAdapter.isEditorBundleID(bundleID)
     }
 
-    /// 判定 AX 返回 `.unavailable` 时是否允许启用无损 `⌘C` 兜底取词（覆盖终端、IDE、浏览器、Electron、PDF，排除访达与画布类应用）
+    /// 判定 AX 返回 `.unavailable` 时是否允许启用悬浮译标的剪贴板兜底（排除敏感应用、访达、画布与远程桌面/虚拟机）
     public static func allowsClipboardBubbleFallback(forBundleID bundleID: String?) -> Bool {
         guard let raw = bundleID?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return false }
         let lower = raw.lowercased()
         if TextTranslationPipeline.isSensitiveBundleID(lower) { return false }
         if clipboardFallbackExcludedBundleIDs.contains(lower) { return false }
+        if isRemoteOrVirtualBundleID(lower) { return false }
         return true
+    }
+
+    /// 判定应用是否属于已知安全可回退合成 `⌘C` 的文本/浏览器/终端/IDE/办公应用（未知应用只允许零按键 `AXPress`）
+    public static func isKeyboardCopyFallbackSafeBundleID(_ bundleID: String?) -> Bool {
+        guard allowsClipboardBubbleFallback(forBundleID: bundleID),
+              let lower = bundleID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else { return false }
+        if ClipboardTerminalAdapter.isTerminalBundleID(lower) || ClipboardTerminalAdapter.isEditorBundleID(lower) { return true }
+        return keyboardCopySafeBundleIDs.contains(lower)
+    }
+
+    /// 结合前台应用类别、顶栏「拷贝 (`⌘C`)」菜单可用态与单进程熔断状态，决定划词悬浮译标的安全取词动作
+    public static func bubbleCopyStrategy(
+        forBundleID bundleID: String?,
+        copyMenu: CopyMenuAvailability,
+        circuitBroken: Bool = false
+    ) -> BubbleCopyStrategy {
+        guard !circuitBroken, allowsClipboardBubbleFallback(forBundleID: bundleID) else { return .skip }
+        switch copyMenu {
+        case .disabled:
+            return .skip
+        case .enabled:
+            return isKeyboardCopyFallbackSafeBundleID(bundleID) ? .menuPressThenKeyFallback : .menuPressOnly
+        case .unavailable:
+            return (ClipboardTerminalAdapter.isTerminalBundleID(bundleID) || ClipboardTerminalAdapter.isEditorBundleID(bundleID))
+                ? .keyFallbackOnly
+                : .skip
+        }
     }
 
     /// 判定拖选期间前台窗口是否发生了移动或缩放（用于过滤拖标题栏 / 调窗边 / 拉分栏）
@@ -554,5 +640,36 @@ public enum SelectionBubblePlacement {
         x = min(max(vf.minX + margin, x), max(vf.minX + margin, vf.maxX - margin - bubbleSize.width))
         y = min(max(vf.minY + margin, y), max(vf.minY + margin, vf.maxY - margin - bubbleSize.height))
         return CGRect(x: round(x), y: round(y), width: bubbleSize.width, height: bubbleSize.height)
+    }
+}
+
+/// 未知应用的悬浮译标兜底熔断器：同一未知进程连续多次触发兜底且剪贴板零变化时暂停兜底，避免冷门远控或画布反复空触发
+public struct SelectionFallbackCircuitBreaker: Sendable {
+    public let threshold: Int
+    private var consecutiveMisses: [Int32: Int] = [:]
+
+    public init(threshold: Int = 2) {
+        self.threshold = max(1, threshold)
+    }
+
+    public func isTripped(pid: Int32, bundleID: String?) -> Bool {
+        guard !SelectionGestureFilter.isKeyboardCopyFallbackSafeBundleID(bundleID) else { return false }
+        return (consecutiveMisses[pid] ?? 0) >= threshold
+    }
+
+    public mutating func record(pid: Int32, bundleID: String?, clipboardChanged: Bool) {
+        guard !SelectionGestureFilter.isKeyboardCopyFallbackSafeBundleID(bundleID) else { return }
+        if clipboardChanged {
+            consecutiveMisses.removeValue(forKey: pid)
+            return
+        }
+        if consecutiveMisses.count >= 64, consecutiveMisses[pid] == nil {
+            consecutiveMisses.removeAll(keepingCapacity: true)
+        }
+        consecutiveMisses[pid] = (consecutiveMisses[pid] ?? 0) + 1
+    }
+
+    public mutating func reset() {
+        consecutiveMisses.removeAll()
     }
 }
