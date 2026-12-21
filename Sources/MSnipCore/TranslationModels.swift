@@ -466,6 +466,7 @@ public extension TranslationProviderProfile {
         case "本地 Ollama":                             return L("本地 Ollama")
         case "本地 LM Studio":                          return L("本地 LM Studio")
         case "本地 MLX / vLLM":                         return L("本地 MLX / vLLM")
+        case "本地 Rapid-MLX":                          return L("本地 Rapid-MLX")
         default:                                       return name
         }
     }

@@ -1900,6 +1900,7 @@
 "魔搭社区" = "ModelScope";
 "魔搭社区 ModelScope" = "ModelScope";
 "本地 MLX / vLLM" = "Local MLX / vLLM";
+"本地 Rapid-MLX" = "Local Rapid-MLX";
 /* 二维码识别与截图快捷水印 */
 "检测到 %@ 个二维码 / 条形码" = "Found %@ QR / barcode(s)";
 "复制链接" = "Copy Link";

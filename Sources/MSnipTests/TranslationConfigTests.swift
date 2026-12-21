@@ -618,14 +618,18 @@ func testTranslationConfigAndModels() {
           && TranslationTargetLang.zhHans.microsoftCode == "zh-Hans" && TranslationSourceLang.auto.microsoftCode == nil
           && TranslationTargetLang.zhHant.caiyunCode == "zh" && TranslationTargetLang.zhHant.niutransCode == "cht",
           "新增翻译渠道的语种代码映射应准确")
-    check(LLMQuickPreset.allCases.count == 28
+    check(LLMQuickPreset.allCases.count == 29
           && LLMQuickPreset.match(endpoint: "https://api-inference.modelscope.cn/v1") == .modelscope
           && LLMQuickPreset.match(endpoint: "https://api.cerebras.ai/v1") == .cerebras
           && LLMQuickPreset.match(endpoint: "https://api.together.xyz/v1") == .together
           && LLMQuickPreset.match(endpoint: "https://api.fireworks.ai/inference/v1") == .fireworks
           && LLMQuickPreset.match(endpoint: "https://models.inference.ai.azure.com") == .githubModels
           && LLMQuickPreset.match(endpoint: "https://integrate.api.nvidia.com/v1") == .nvidiaNIM
-          && LLMQuickPreset.match(endpoint: "http://127.0.0.1:8080/v1") == .mlxLocal,
+          && LLMQuickPreset.match(endpoint: "http://127.0.0.1:8080/v1") == .mlxLocal
+          && LLMQuickPreset.match(endpoint: "http://127.0.0.1:8000/v1") == .rapidMLXLocal
+          && LLMQuickPreset.match(endpoint: "http://localhost:8000/v1") == .rapidMLXLocal
+          && LLMQuickPreset.rapidMLXLocal.group == .local
+          && LLMQuickPreset.rapidMLXLocal.consoleURL == nil,
           "新增 7 家大模型与本机推理预设应可正确反查匹配")
 
     // 13) 翻译历史多引擎合并存储与按引擎精准取回

@@ -514,7 +514,7 @@ public enum LLMQuickPresetGroup: Int, CaseIterable, Sendable {
     }
 }
 
-/// 覆盖 28 家国内外主流大模型与本机推理引擎的官方兼容协议预设
+/// 覆盖 29 家国内外主流大模型与本机推理引擎的官方兼容协议预设
 public enum LLMQuickPreset: String, CaseIterable, Sendable {
     case customOpenAI
     // 国内主流厂商
@@ -522,7 +522,7 @@ public enum LLMQuickPreset: String, CaseIterable, Sendable {
     // 国际主流与极速/聚合网关
     case openai, claude, gemini, xai, groq, cerebras, mistral, openrouter, together, fireworks, githubModels, nvidiaNIM
     // 本机离线
-    case ollamaLocal, lmStudioLocal, mlxLocal
+    case ollamaLocal, lmStudioLocal, mlxLocal, rapidMLXLocal
 
     private struct Spec {
         let group: LLMQuickPresetGroup
@@ -562,6 +562,7 @@ public enum LLMQuickPreset: String, CaseIterable, Sendable {
         case .ollamaLocal:   return Spec(group: .local, baseURL: "http://127.0.0.1:11434/v1", model: "qwen2.5:7b", console: nil, hosts: [":11434"])
         case .lmStudioLocal: return Spec(group: .local, baseURL: "http://127.0.0.1:1234/v1", model: "local-model", console: nil, hosts: [":1234"])
         case .mlxLocal:      return Spec(group: .local, baseURL: "http://127.0.0.1:8080/v1", model: "default_model", console: nil, hosts: [":8080"])
+        case .rapidMLXLocal: return Spec(group: .local, baseURL: "http://127.0.0.1:8000/v1", model: "default", console: nil, hosts: ["127.0.0.1:8000", "localhost:8000"])
         }
     }
 
@@ -622,6 +623,7 @@ public enum LLMQuickPreset: String, CaseIterable, Sendable {
         case .ollamaLocal:   return L("本地 Ollama")
         case .lmStudioLocal: return L("本地 LM Studio")
         case .mlxLocal:      return L("本地 MLX / vLLM")
+        case .rapidMLXLocal: return L("本地 Rapid-MLX")
         }
     }
 
