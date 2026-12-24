@@ -31,16 +31,16 @@ final class UpdateChecker {
     private var pendingCompletions: [(Outcome) -> Void] = []
 
     private enum Key {
-        static let latestVersion = "MSnipUpdateLatestVersion"
-        static let latestPage = "MSnipUpdateLatestPage"
-        static let latestAssetName = "MSnipUpdateLatestAssetName"
-        static let latestAssetURL = "MSnipUpdateLatestAssetURL"
-        static let latestAssetSHA256 = "MSnipUpdateLatestAssetSHA256"
-        static let latestAssetSize = "MSnipUpdateLatestAssetSize"
-        static let latestNotes = "MSnipUpdateLatestNotes"
-        static let latestNotesChecked = "MSnipUpdateLatestNotesChecked"
-        static let lastCheckedAt = "MSnipUpdateLastCheckedAt"
-        static let etag = "MSnipUpdateETag"
+        static var latestVersion: String { "MSnipUpdateLatestVersion" }
+        static var latestPage: String { "MSnipUpdateLatestPage" }
+        static var latestAssetName: String { "MSnipUpdateLatestAssetName" }
+        static var latestAssetURL: String { "MSnipUpdateLatestAssetURL" }
+        static var latestAssetSHA256: String { "MSnipUpdateLatestAssetSHA256" }
+        static var latestAssetSize: String { "MSnipUpdateLatestAssetSize" }
+        static var latestNotes: String { "MSnipUpdateLatestNotes" }
+        static var latestNotesChecked: String { "MSnipUpdateLatestNotesChecked" }
+        static var lastCheckedAt: String { "MSnipUpdateLastCheckedAt" }
+        static var etag: String { "MSnipUpdateETag" }
     }
 
     private var lastCheckedDate: Date? {
@@ -142,19 +142,12 @@ final class UpdateChecker {
         if isInstalling {
             // 重复点击只在进度提示被替换后恢复它，避免把实时百分比改回“请稍候”。
             if !ToastHUD.isShowingProgress, let release = available {
-                if isDownloadingPhase {
-                    ToastHUD.showProgress(
-                        message: L("正在下载 MSnip %@…", release.version.description),
-                        subtitle: L("正在下载更新，请稍候…"),
-                        progress: lastProgressFraction
-                    )
-                } else {
-                    ToastHUD.showProgress(
-                        message: L("正在校验并安装 MSnip %@…", release.version.description),
-                        subtitle: L("完成后将自动校验并重启"),
-                        progress: 1.0
-                    )
-                }
+                showInstallProgress(
+                    downloading: isDownloadingPhase,
+                    version: release.version.description,
+                    subtitle: isDownloadingPhase ? L("正在下载更新，请稍候…") : L("完成后将自动校验并重启"),
+                    fraction: isDownloadingPhase ? lastProgressFraction : 1.0
+                )
             }
             return
         }
@@ -221,11 +214,7 @@ final class UpdateChecker {
         let sessionToken = downloadSessionToken
         lastProgressFraction = 0.02
         let versionLabel = release.version.description
-        ToastHUD.showProgress(
-            message: L("正在下载 MSnip %@…", versionLabel),
-            subtitle: L("正在连接下载服务器…"),
-            progress: 0.02
-        )
+        showInstallProgress(downloading: true, version: versionLabel, subtitle: L("正在连接下载服务器…"), fraction: 0.02)
         let targetAppURL = Bundle.main.bundleURL
         let verStr = currentVersion ?? "0"
         let cfg = URLSessionConfiguration.ephemeral
@@ -238,10 +227,12 @@ final class UpdateChecker {
                 self?.isInstalling = false
                 self?.lastProgressFraction = 0.02
             }
-            let stageDir = FileManager.default.temporaryDirectory.appendingPathComponent("msnip-upd-\(UUID().uuidString)", isDirectory: true)
+            guard let stageDir = LocalCertificateSigner.makePrivateTempDir("upd") else {
+                ToastHUD.show(message: L("自动更新失败：%@", UpdateInstallError.replaceFailed.userMessage), essential: true)
+                return
+            }
             defer { try? FileManager.default.removeItem(at: stageDir) }
             do {
-                try FileManager.default.createDirectory(at: stageDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
                 var req = URLRequest(url: asset.downloadURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
                 req.setValue("MSnip/\(verStr)", forHTTPHeaderField: "User-Agent")
                 let zipURL = stageDir.appendingPathComponent("update.zip")
@@ -261,20 +252,12 @@ final class UpdateChecker {
                         sub = L("已下载 %@ MB", Self.formatMB(written))
                     }
                     self.lastProgressFraction = frac
-                    ToastHUD.showProgress(
-                        message: L("正在下载 MSnip %@…", versionLabel),
-                        subtitle: sub,
-                        progress: frac
-                    )
+                    self.showInstallProgress(downloading: true, version: versionLabel, subtitle: sub, fraction: frac)
                 }
 
                 self?.isDownloadingPhase = false
                 self?.lastProgressFraction = 1.0
-                ToastHUD.showProgress(
-                    message: L("正在校验并安装 MSnip %@…", versionLabel),
-                    subtitle: L("完成后将自动校验并重启"),
-                    progress: 1.0
-                )
+                self?.showInstallProgress(downloading: false, version: versionLabel, subtitle: L("完成后将自动校验并重启"), fraction: 1.0)
 
                 try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
                     DispatchQueue.global(qos: .userInitiated).async {
@@ -311,6 +294,15 @@ final class UpdateChecker {
                 ) { [weak self] in self?.openReleasePage() }
             }
         }
+    }
+
+    @inline(never)
+    private func showInstallProgress(downloading: Bool, version: String, subtitle: String, fraction: Double) {
+        ToastHUD.showProgress(
+            message: downloading ? L("正在下载 MSnip %@…", version) : L("正在校验并安装 MSnip %@…", version),
+            subtitle: subtitle,
+            progress: fraction
+        )
     }
 
     private static func formatMB(_ bytes: Int64) -> String {
@@ -350,7 +342,7 @@ final class UpdateChecker {
         // 2) 使用系统 ditto 无 shell 解压至私有临时目录
         let extractDir = stageDir.appendingPathComponent("extract", isDirectory: true)
         try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
-        guard runTool("/usr/bin/ditto", ["-xk", zipURL.path, extractDir.path]).status == 0 else {
+        guard LocalCertificateSigner.exec("/usr/bin/ditto", ["-xk", zipURL.path, extractDir.path], 0).0 == 0 else {
             throw UpdateInstallError.extractFailed
         }
 
@@ -360,7 +352,7 @@ final class UpdateChecker {
         let binURL = stagedAppURL.appendingPathComponent("Contents/MacOS/MSnip")
         guard let plistData = try? Data(contentsOf: plistURL),
               let plist = (try? PropertyListSerialization.propertyList(from: plistData, format: nil)) as? [String: Any],
-              plist["CFBundleIdentifier"] as? String == "top.xy.msnip",
+              plist["CFBundleIdentifier"] as? String == UpdateCheck.bundleIdentifier,
               let rawVer = plist["CFBundleShortVersionString"] as? String,
               AppVersion(rawVer) == expectedVersion,
               let binHandle = try? FileHandle(forReadingFrom: binURL) else {
@@ -371,36 +363,35 @@ final class UpdateChecker {
         guard UpdateCheck.matchesMachOArchitecture(headerData: headerData) else {
             throw UpdateInstallError.invalidPackage
         }
-        guard runTool("/usr/bin/codesign", ["--verify", "--deep", "--strict", stagedAppURL.path]).status == 0 else {
+        guard LocalCertificateSigner.exec("/usr/bin/codesign", ["--verify", "--deep", "--strict", stagedAppURL.path], 0).0 == 0 else {
             throw UpdateInstallError.invalidSignature
         }
-        // 若当前已安装的是 Developer ID 签名包，强制要求新版具备相同 Team ID，防止签名降级
-        let currentCodeInfo = runTool("/usr/bin/codesign", ["-dv", targetAppURL.path]).stderr
-        let stagedCodeInfo = runTool("/usr/bin/codesign", ["-dv", stagedAppURL.path]).stderr
-        if let currentTeam = UpdateCheck.parseTeamIdentifier(codesignOutput: currentCodeInfo) {
-            guard UpdateCheck.parseTeamIdentifier(codesignOutput: stagedCodeInfo) == currentTeam else {
-                throw UpdateInstallError.invalidSignature
-            }
+        // 仅当当前已安装包为真正的官方 Developer ID 分发包时，强制要求新版具备相同 Team ID 且同为 Developer ID，防止供应链降级；
+        // 本机固定证书（含带 TeamIdentifier 的 Apple Development 与 MSnip Local Signer）可安全接收经 SHA-256 校验的官方更新包。
+        let currentSignature = LocalCertificateSigner.inspectSignature(of: targetAppURL)
+        let stagedSignature = LocalCertificateSigner.inspectSignature(of: stagedAppURL)
+        guard UpdateCheck.validateUpdateSignature(current: currentSignature, staged: stagedSignature) else {
+            throw UpdateInstallError.invalidSignature
         }
 
-        // 4) 原子替换目标 .app（失败自动保留原版）
-        do {
-            _ = try fm.replaceItemAt(
-                targetAppURL,
-                withItemAt: stagedAppURL,
-                backupItemName: "MSnip.app.update-backup",
-                options: .usingNewMetadataOnly
-            )
-        } catch {
+        // 3.5) 若本机有匹配的固定证书（或 ad-hoc 升级且钥匙串已有可用 MSnip Local Signer），在独立副本上重签以保留系统权限；
+        //      任意步骤失败均安全回退未改动的官方原包，不阻塞更新。
+        let (installAppURL, finalSignature) = LocalCertificateSigner.resignStagedUpdateIfApplicable(
+            stagedAppURL: stagedAppURL,
+            stageDir: stageDir,
+            currentSignature: currentSignature,
+            stagedSignature: stagedSignature
+        )
+
+        // 4) 原子替换目标 .app（失败自动保留原版），并按签名变化精确决定是否清理旧 TCC 僵尸记录
+        guard LocalCertificateSigner.atomicReplaceAndResetTCC(
+            targetAppURL: targetAppURL,
+            stagedAppURL: installAppURL,
+            backupName: "MSnip.app.update-backup",
+            previousSignature: currentSignature,
+            finalSignature: finalSignature
+        ) else {
             throw UpdateInstallError.replaceFailed
-        }
-        try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: targetAppURL.path)
-
-        // 若替换后为无证书 ad-hoc 签名，旧 CDHash 在系统设置里的授权记录已失效；顺手清掉僵尸记录避免出现「假开启开关」
-        if UpdateCheck.isAdHocSigned(codesignOutput: stagedCodeInfo) {
-            for service in ["ScreenCapture", "Accessibility", "Microphone"] {
-                _ = runTool("/usr/bin/tccutil", ["reset", service, "top.xy.msnip"])
-            }
         }
     }
 
@@ -414,23 +405,6 @@ final class UpdateChecker {
             hasher.update(data: chunk)
         }
         return CloudRequestHelper.hexString(Data(hasher.finalize()))
-    }
-
-    private nonisolated static func runTool(_ path: String, _ args: [String]) -> (status: Int32, stderr: String) {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: path)
-        proc.arguments = args
-        let errPipe = Pipe()
-        proc.standardOutput = FileHandle.nullDevice
-        proc.standardError = errPipe
-        do {
-            try proc.run()
-        } catch {
-            return (-1, "")
-        }
-        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-        proc.waitUntilExit()
-        return (proc.terminationStatus, String(decoding: errData, as: UTF8.self))
     }
 
     // MARK: - Cache & State
@@ -450,17 +424,9 @@ final class UpdateChecker {
             } else {
                 clearCachedAsset()
             }
-            if let notes = parsedRelease.releaseNotes, !notes.isEmpty {
-                defaults.set(notes, forKey: Key.latestNotes)
-            } else {
-                defaults.removeObject(forKey: Key.latestNotes)
-            }
+            setOrRemove(parsedRelease.releaseNotes, forKey: Key.latestNotes)
             defaults.set(true, forKey: Key.latestNotesChecked)
-            if let newETag, !newETag.isEmpty {
-                defaults.set(newETag, forKey: Key.etag)
-            } else {
-                defaults.removeObject(forKey: Key.etag)
-            }
+            setOrRemove(newETag, forKey: Key.etag)
         }
         switch outcome {
         case .available(let release):
@@ -475,6 +441,11 @@ final class UpdateChecker {
         let completions = pendingCompletions
         pendingCompletions = []
         completions.forEach { $0(outcome) }
+    }
+
+    private func setOrRemove(_ value: String?, forKey key: String) {
+        if let value, !value.isEmpty { defaults.set(value, forKey: key) }
+        else { defaults.removeObject(forKey: key) }
     }
 
     private func clearCachedAsset() {

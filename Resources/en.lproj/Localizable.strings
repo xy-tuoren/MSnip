@@ -1707,6 +1707,19 @@
 "安装包签名校验未通过" = "Package code signature verification failed";
 "替换应用失败，请确认权限" = "Failed to replace the app, check folder permissions";
 
+/* MSnip/System/LocalCertificateSigner.swift, PermissionGuideWindow.swift, Settings/SettingsLocalSigningSection.swift */
+"升级免重授权限" = "Keep Permissions";
+"配置本机固定证书，后续升级保留授权" = "Sign locally to keep access";
+"一键开启" = "Enable";
+"配置中…" = "Working…";
+"已开启" = "Enabled";
+"当前安装位置无法自动启用本机证书" = "Can't enable local certificate at this install location";
+"正在配置本机签名证书…" = "Setting up local signing certificate…";
+"如弹出系统授权框，请验证密码或触控 ID" = "Authenticate with Touch ID or password if prompted";
+"✓ 已开启升级免重授权限，正在重启 MSnip…" = "✓ Local signing enabled, relaunching MSnip…";
+"已取消配置本机证书" = "Local certificate setup cancelled";
+"开启本机证书失败，请检查钥匙串权限后重试" = "Failed to set up local certificate. Check keychain access and try again";
+
 /* MSnip/Settings/GeekSettingsTheme.swift: brand version & updates */
 "点击检查更新" = "Click to check for updates";
 "发现新版本 v%@ · 点击更新" = "Version v%@ available · Click to update";

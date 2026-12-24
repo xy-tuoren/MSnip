@@ -29,28 +29,8 @@ extension TranslationSettingsWindow {
         scroll.documentView = content; page.addSubview(scroll)
         var y: CGFloat = 18
 
-        // 1) 系统权限（2 行，置顶方便一眼确认录屏与辅助功能状态）
-        let permCard = makeSettingsCard(title: L("系统权限"), rows: 2, y: y, cardX: cardX, cardW: cardW, in: content)
-
-        screenPermRow = GeekCustomDrawView(frame: NSRect(x: insetX, y: 0, width: cardW - insetX * 2, height: rowH), flipped: true)
-        screenPermRow.autoresizingMask = [.width]
-        permCard.addSubview(screenPermRow)
-        screenPermBtn = GeekButton(title: L("前往开启"), style: .accent)
-        screenPermBtn.frame = NSRect(x: cardW - insetX - 84, y: segY, width: 84, height: segH)
-        screenPermBtn.autoresizingMask = [.minXMargin]
-        screenPermBtn.onClick = { [weak self] in self?.onOpenPermissionGuide?(.screenRecording) }
-        permCard.addSubview(screenPermBtn)
-
-        permCard.addHairline(atY: rowH)
-        axPermRow = GeekCustomDrawView(frame: NSRect(x: insetX, y: rowH, width: cardW - insetX * 2, height: rowH), flipped: true)
-        axPermRow.autoresizingMask = [.width]
-        axPermRow.toolTip = L("用于窗口与控件自动吸附、选区读取与划词工具条、译文一键回填，以及编辑器内置终端粘贴适配")
-        permCard.addSubview(axPermRow)
-        axPermBtn = GeekButton(title: L("前往开启"), style: .subtle)
-        axPermBtn.frame = NSRect(x: cardW - insetX - 84, y: rowH + segY, width: 84, height: segH)
-        axPermBtn.autoresizingMask = [.minXMargin]
-        axPermBtn.onClick = { [weak self] in self?.onOpenPermissionGuide?(.accessibility) }
-        permCard.addSubview(axPermBtn)
+        // 1) 系统权限（录屏、辅助功能及按需展示的升级免重授权限入口）
+        let permCard = buildPermissionsCard(y: y, cardX: cardX, cardW: cardW, in: content)
 
         // 2) 基础（8 行：外观模式、界面质感、自动识别、界面语言、开机自启、菜单栏图标、快捷键提示、保存位置）
         y = permCard.frame.maxY + sectionGap
