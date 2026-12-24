@@ -655,3 +655,62 @@ public struct OverlayDoubleClickCopyGuard: Sendable {
         return false
     }
 }
+
+/// 截屏覆盖层外部合成 `⌘C` 保护状态机：
+/// - 屏蔽豆包划词等全局划词工具在左键交互（含不触发拖拽的单击/多击自动吸附）期间或抬手 0.75s 内通过 `.cghidEventTap` 注入的外部 `⌘C`；
+/// - 运行期不读取 `CGEventSource.keyState(.hidSystemState, ...)`（`.cghidEventTap` 投递带 `.maskCommand` 的按键会瞬时污染该状态），
+///   改为仅初始化读一次，之后仅根据真实硬件来源（`sourcePID == 0`）的 `.flagsChanged` 维护 `physicalCommandDown`，
+///   并在真实硬件左键事件不含 `⌘` 时单向对账清零（避免以 `⌘⇧A` 等快捷键启动截屏时错过松手 `flagsChanged` 而整场卡死为 `true`）；
+/// - 使用调用方统一注入的单调时钟域，免疫休眠时钟偏移与 `event.timestamp <= 0` 合成事件错配。
+public struct OverlayExternalCopyGuard: Sendable {
+    public static let postMouseUpWindow: TimeInterval = 0.75
+
+    public private(set) var isLeftMouseDown: Bool = false
+    public private(set) var lastLeftMouseUpAt: TimeInterval?
+    public private(set) var physicalCommandDown: Bool
+
+    public init(initialPhysicalCommandDown: Bool = false) {
+        self.physicalCommandDown = initialPhysicalCommandDown
+    }
+
+    public mutating func resetLeftMouseTracking() {
+        isLeftMouseDown = false
+        lastLeftMouseUpAt = nil
+    }
+
+    public mutating func noteLeftMouseDown(sourcePID: Int64, commandFlagPresent: Bool) {
+        isLeftMouseDown = true
+        reconcilePhysicalCommandRelease(sourcePID: sourcePID, commandFlagPresent: commandFlagPresent)
+    }
+
+    public mutating func noteLeftMouseDragged(sourcePID: Int64, commandFlagPresent: Bool) {
+        isLeftMouseDown = true
+        reconcilePhysicalCommandRelease(sourcePID: sourcePID, commandFlagPresent: commandFlagPresent)
+    }
+
+    public mutating func noteLeftMouseUp(at now: TimeInterval, sourcePID: Int64, commandFlagPresent: Bool) {
+        isLeftMouseDown = false
+        lastLeftMouseUpAt = now
+        reconcilePhysicalCommandRelease(sourcePID: sourcePID, commandFlagPresent: commandFlagPresent)
+    }
+
+    public mutating func noteFlagsChanged(sourcePID: Int64, commandFlagPresent: Bool) {
+        guard sourcePID == 0 else { return }
+        physicalCommandDown = commandFlagPresent
+    }
+
+    public func shouldBlockExternalCopy(sourcePID: Int64, selfPID: Int64, now: TimeInterval) -> Bool {
+        guard sourcePID > 0, sourcePID != selfPID else { return false }
+        guard !physicalCommandDown else { return false }
+        if isLeftMouseDown { return true }
+        guard let upAt = lastLeftMouseUpAt else { return false }
+        let elapsed = now - upAt
+        return elapsed >= 0 && elapsed < Self.postMouseUpWindow
+    }
+
+    private mutating func reconcilePhysicalCommandRelease(sourcePID: Int64, commandFlagPresent: Bool) {
+        if sourcePID == 0 && !commandFlagPresent {
+            physicalCommandDown = false
+        }
+    }
+}

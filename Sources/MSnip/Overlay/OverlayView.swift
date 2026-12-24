@@ -232,9 +232,8 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     }
     var dragOp: DragOperation?
     var doubleClickCopyGuard = OverlayDoubleClickCopyGuard()
-    var didDragLeftMouse = false
-    var lastDragEnd: TimeInterval?
-    let hardwareCommandDown: () -> Bool
+    var externalCopyGuard: OverlayExternalCopyGuard
+    let monotonicClock: () -> TimeInterval
     var spacePressed = false
 
     // 文本输入框状态
@@ -256,12 +255,14 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         showShortcutTips: Bool,
         lastHistorySelection: CGRect?,
         pinHint: String,
-        hardwareCommandDown: @escaping () -> Bool = OverlayView.isHardwareCommandKeyDown
+        initialHardwareCommandDown: () -> Bool = OverlayView.isHardwareCommandKeyDown,
+        monotonicClock: @escaping () -> TimeInterval = { CACurrentMediaTime() }
     ) {
         self.snapshot = snapshot
         self.regionDetector = regionDetector
         self.autoSnapEnabled = regionDetector.initialSnapMode != .off
-        self.hardwareCommandDown = hardwareCommandDown
+        self.externalCopyGuard = OverlayExternalCopyGuard(initialPhysicalCommandDown: initialHardwareCommandDown())
+        self.monotonicClock = monotonicClock
         self.colorCopyFormat = colorCopyFormat
         self.showShortcutTips = showShortcutTips
         self.lastHistorySelection = lastHistorySelection
@@ -612,8 +613,7 @@ extension OverlayView {
         saveMenu.isHidden = true
         caliperActive = false
         doubleClickCopyGuard.reset()
-        didDragLeftMouse = false
-        lastDragEnd = nil
+        externalCopyGuard.resetLeftMouseTracking()
         selection = nil
         lastMousePoint = nil
         syncMagnifierView()

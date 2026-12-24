@@ -27,7 +27,7 @@ extension OverlayView {
         let letter = ansiLetter(for: event.keyCode) ?? (event.charactersIgnoringModifiers?.lowercased() ?? "")
         switch letter {
         case "c":
-            if !shift, isExternalCopyAfterDrag(event) { return true }
+            if !shift, isExternalCopyGuarded(event) { return true }
             if !shift, activeTool == nil, let idx = selectedObjectIndex, doc.objects.indices.contains(idx) {
                 copiedAnnotation = doc.objects[idx]; pasteCascadeCount = 0; ToastHUD.show(message: L("已复制标注图形 · 按 ⌘V 粘贴（⌘D 直接克隆）"))
             } else {
@@ -51,24 +51,38 @@ extension OverlayView {
         }
     }
 
-    /// 仅核对左右物理 Command 键位状态，避免第三方工具向 kCGHIDEventTap 注入带 .maskCommand 的按键时污染 flagsState(.hidSystemState)。
+    /// 读取事件来源进程号；硬件输入与无 CGEvent 来源返回 0。
+    static func eventSourceProcessID(_ event: NSEvent) -> Int64 {
+        event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) ?? 0
+    }
+
+    /// 仅在会话初始化读取一次左右物理 Command 键位状态；运行期不再轮询 `.hidSystemState`，避免被 `.cghidEventTap` 合成按键瞬时污染。
     static func isHardwareCommandKeyDown() -> Bool {
         CGEventSource.keyState(.hidSystemState, key: CGKeyCode(kVK_Command))
             || CGEventSource.keyState(.hidSystemState, key: CGKeyCode(kVK_RightCommand))
     }
 
-    // 全局划词工具可能在框选、标注或拖动控件松手后模拟 ⌘C。只消费外部合成复制，保留用户立即手动复制。
-    private func isExternalCopyAfterDrag(_ event: NSEvent) -> Bool {
-        guard let end = lastDragEnd else { return false }
-        // 合成按键可能没有时间戳，优先按事件发生时间判断，避免主线程排队造成误差。
-        let time = event.timestamp > 0 ? event.timestamp : ProcessInfo.processInfo.systemUptime
-        guard time >= end, time - end < 0.25,
-              let pid = event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID),
-              pid > 0, pid != Int64(getpid()) else { return false }
-        return !hardwareCommandDown()
+    /// 仅当收到真实硬件来源（`pid == 0`）的 `.flagsChanged` 时更新自维护的物理 `⌘` 状态（窗口与画布共用，幂等）。
+    func noteFlagsChangedEvent(_ event: NSEvent) {
+        guard event.type == .flagsChanged else { return }
+        externalCopyGuard.noteFlagsChanged(
+            sourcePID: Self.eventSourceProcessID(event),
+            commandFlagPresent: event.modifierFlags.contains(.command)
+        )
+    }
+
+    // 全局划词工具可能在左键单击、框选、标注或拖动控件松手后通过 .cghidEventTap 模拟 ⌘C。
+    // 只拦截外部合成复制，保留真实物理键盘（pid == 0）0 延迟直通与物理按住 ⌘ 时的改键器转发。
+    private func isExternalCopyGuarded(_ event: NSEvent) -> Bool {
+        externalCopyGuard.shouldBlockExternalCopy(
+            sourcePID: Self.eventSourceProcessID(event),
+            selfPID: Int64(getpid()),
+            now: monotonicClock()
+        )
     }
 
     override func flagsChanged(with event: NSEvent) {
+        noteFlagsChangedEvent(event)
         let flags = event.shortcutModifiers
         optionPressed = flags.contains(.option)
 

@@ -130,14 +130,21 @@ enum ReleaseOverlayCopyTests {
         let image = CGContext(data: nil, width: Int(screen.frame.width), height: Int(height),
                               bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
-        var hardwareCommandDown = false
+        var pollutedKeyState = false
+        var initialProbeCount = 0
+        var clock: TimeInterval = 10
         let view = OverlayView(
             snapshot: ScreenSnapshot(screen: screen, displayID: 0, cgImage: image),
             regionDetector: RegionDetector(windows: [], chrome: .empty, primaryScreenHeight: height),
             initialColorIndex: 0, initialLineWidth: 2, colorCopyFormat: .hex,
             showShortcutTips: false, lastHistorySelection: nil, pinHint: "",
-            hardwareCommandDown: { hardwareCommandDown }
+            initialHardwareCommandDown: {
+                initialProbeCount += 1
+                return pollutedKeyState
+            },
+            monotonicClock: { clock }
         )
+        check(initialProbeCount == 1, "初始化时应仅读取一次物理 ⌘ 状态")
         checkCaptureState()
         checkHistoryDrag(image)
         checkSelectionActions()
@@ -150,9 +157,10 @@ enum ReleaseOverlayCopyTests {
         var copiedWithPath = false
         view.onFinishCopy = { _, _, rect in copied.append(rect) }
         view.onFinishCopyWithPath = { _, _, _ in copiedWithPath = true }
-        func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, _ time: TimeInterval) -> NSEvent {
+        func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, _ time: TimeInterval,
+                   modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
             NSEvent.mouseEvent(with: type, location: view.convert(CGPoint(x: x, y: y), to: nil),
-                               modifierFlags: [], timestamp: time, windowNumber: 0, context: nil,
+                               modifierFlags: modifiers, timestamp: time, windowNumber: 0, context: nil,
                                eventNumber: 0, clickCount: 1, pressure: 1)!
         }
         func keyDown(_ code: Int, flags: CGEventFlags, at time: TimeInterval, source: Int64, privateSource: Bool = false) -> NSEvent {
@@ -175,130 +183,221 @@ enum ReleaseOverlayCopyTests {
             keyDown(kVK_ANSI_C, flags: .maskCommand, at: time, source: source, privateSource: privateSource)
         }
         func drag(_ x: CGFloat, _ y: CGFloat, to newX: CGFloat, _ newY: CGFloat, ending time: TimeInterval) {
+            clock = time - 0.2
             view.mouseDown(with: mouse(.leftMouseDown, x, y, time - 0.2))
+            clock = time - 0.1
             view.mouseDragged(with: mouse(.leftMouseDragged, newX, newY, time - 0.1))
+            clock = time
             view.mouseUp(with: mouse(.leftMouseUp, newX, newY, time))
         }
+        let external = Int64(getpid()) + 1
+
+        // 会话开始未发生左键交互前，外部宏 ⌘C 正常放行
+        let preset = CGRect(x: 80, y: 80, width: 200, height: 140)
+        view.selection = preset
+        check(view.performKeyEquivalent(with: copy(at: 9.5, source: external)) && copied == [preset],
+              "左键交互保护窗口外，外部宏 ⌘C 应正常放行")
+        copied.removeAll()
+        view.selection = nil
+
+        // ① 模拟 .cghidEventTap 污染实时 .hidSystemState（keyState(55) == true）且无 pid == 0 flagsChanged 时，仍拦截外部 ⌘C
         drag(100, 100, to: 380, 300, ending: 10)
         let rect = CGRect(x: 100, y: 100, width: 280, height: 200)
         check(view.selection == rect && copied.isEmpty, "拖拽结束应保留选区")
-        let external = Int64(getpid()) + 1
-        check(view.performKeyEquivalent(with: copy(at: 10.008, source: external)), "应消费外部复制事件，避免继续传递")
-        check(copied.isEmpty && view.selection == rect, "松手 8ms 后的外部复制不应结束截图")
+        pollutedKeyState = true
+        clock = 10.008
+        check(view.performKeyEquivalent(with: copy(at: 10.008, source: external, privateSource: true)),
+              "应消费外部复制事件，避免继续传递")
+        check(copied.isEmpty && view.selection == rect && initialProbeCount == 1,
+              ".cghidEventTap 瞬时污染 keyState(55) 且无硬件 flagsChanged 时，松手 8ms 后外部 ⌘C 必须被拦截")
+        pollutedKeyState = false
+
         drag(220, 180, to: 240, 190, ending: 11)
+        clock = 11.035
         view.keyDown(with: copy(at: 11.035, source: external))
         check(copied.isEmpty && view.selection == rect.offsetBy(dx: 20, dy: 10), "移动选区后收到外部复制仍能继续调整")
+
+        // ⑥ 保护窗口放宽至 0.75s：0.25s 与 0.749s 均拦截，到达 0.75s 后外部宏 ⌘C 正常放行
         drag(400, 310, to: 430, 330, ending: 12)
         let resized = CGRect(x: 120, y: 110, width: 310, height: 220)
-        view.keyDown(with: copy(at: 12.249, source: external))
-        check(copied.isEmpty && view.selection == resized, "缩放选区后应以最近一次松手为准")
+        clock = 12.25
         view.keyDown(with: copy(at: 12.25, source: external))
-        check(copied == [resized], "到 250ms 时必须恢复普通复制")
+        check(copied.isEmpty && view.selection == resized, "250ms 仍在 0.75s 保护窗口内，外部 ⌘C 应被拦截")
+        clock = 12.749
+        view.keyDown(with: copy(at: 12.749, source: external))
+        check(copied.isEmpty && view.selection == resized, "缩放选区后应以最近一次松手为准，749ms 内仍应拦截")
+        clock = 12.75
+        view.keyDown(with: copy(at: 12.75, source: external))
+        check(copied == [resized], "到 750ms 保护窗口外时必须恢复外部宏普通复制")
         copied.removeAll()
 
+        // ③ 真实物理键盘 ⌘C（pid == 0）在松手后 10ms 内立即正常复制导出
         drag(200, 190, to: 210, 200, ending: 13)
         let moved = resized.offsetBy(dx: 10, dy: 10)
-        view.keyDown(with: copy(at: 13.001, source: 0))
-        check(copied == [moved], "来源未知或系统键盘输入应允许立即复制")
-        view.mouseDown(with: mouse(.leftMouseDown, 210, 200, 13.02))
-        view.mouseUp(with: mouse(.leftMouseUp, 210, 200, 13.03))
-        view.keyDown(with: copy(at: 13.04, source: external))
-        check(copied == [moved, moved], "单击选区不能沿用上一次拖拽的保护时间")
+        clock = 13.008
+        view.keyDown(with: copy(at: 13.008, source: 0))
+        check(copied == [moved], "真实物理键盘（pid == 0）在松手 10ms 内应立即复制导出")
         copied.removeAll()
-        drag(210, 200, to: 200, 190, ending: ProcessInfo.processInfo.systemUptime)
+
+        // ⑤ 左键按下期间、休眠时钟偏移（±3600s）或 event.timestamp == 0 的外部合成 ⌘C 均须拦截
+        clock = 13.8
+        view.mouseDown(with: mouse(.leftMouseDown, 210, 200, 13.8))
+        clock = 13.85
+        check(view.performKeyEquivalent(with: copy(at: 13.85, source: external)) && copied.isEmpty,
+              "左键按住尚未松手期间收到外部 ⌘C 应被拦截")
+        clock = 13.9
+        view.mouseDragged(with: mouse(.leftMouseDragged, 200, 190, 13.9))
+        clock = 14.0
+        view.mouseUp(with: mouse(.leftMouseUp, 200, 190, 14.0))
+        clock = 14.05
         view.keyDown(with: copy(at: 0, source: external))
-        check(copied.isEmpty && view.selection == resized, "未设置时间戳的合成事件也应按收到的时间判断")
+        check(copied.isEmpty && view.selection == resized, "event.timestamp == 0 的合成事件应在同一单调时钟域内被拦截")
+        clock = 14.12
+        view.keyDown(with: copy(at: 3614.12, source: external))
+        check(copied.isEmpty && view.selection == resized, "休眠正向时钟偏移的外部合成 ⌘C 仍应准确拦截")
+        clock = 14.18
+        view.keyDown(with: copy(at: 1.0, source: external))
+        check(copied.isEmpty && view.selection == resized, "休眠负向时钟偏移的外部合成 ⌘C 仍应准确拦截")
+
+        // 拖动后回到原位也应拦截外部复制
+        clock = 14.8
         view.mouseDown(with: mouse(.leftMouseDown, 200, 190, 14.8))
+        clock = 14.9
         view.mouseDragged(with: mouse(.leftMouseDragged, 230, 210, 14.9))
+        clock = 14.95
         view.mouseDragged(with: mouse(.leftMouseDragged, 200, 190, 14.95))
-        view.mouseUp(with: mouse(.leftMouseUp, 200, 190, 15))
+        clock = 15.0
+        view.mouseUp(with: mouse(.leftMouseUp, 200, 190, 15.0))
+        clock = 15.01
         view.keyDown(with: copy(at: 15.01, source: external))
         check(copied.isEmpty && view.selection == resized, "拖动后回到原位也应拦截划词复制")
-        hardwareCommandDown = true
+
+        // ④ 先按住物理 ⌘（pid == 0 的 flagsChanged），再经用户态改键器（pid > 0）转发 ⌘C 时正常放行
+        clock = 15.012
+        view.flagsChanged(with: flagsChanged(kVK_Command, flags: .maskCommand, at: 15.012, source: 0))
+        clock = 15.015
         check(view.performKeyEquivalent(with: copy(at: 15.015, source: external)) && copied == [resized],
-              "实际按住 ⌘ 时，即使按键由第三方工具转发也应该立即复制")
-        hardwareCommandDown = false
+              "物理按住 ⌘（pid == 0 flagsChanged）时，即使按键由改键器转发也应立即复制")
+        clock = 15.018
+        view.flagsChanged(with: flagsChanged(kVK_Command, flags: [], at: 15.018, source: 0))
         copied.removeAll()
+
+        clock = 15.02
         view.keyDown(with: copy(at: 15.02, source: Int64(getpid())))
         check(copied == [resized], "本进程发出的复制不应被拦截")
         copied.removeAll()
+        clock = 15.03
         view.keyDown(with: keyDown(kVK_ANSI_C, flags: [.maskCommand, .maskShift], at: 15.03, source: external))
         check(copiedWithPath && copied.isEmpty, "⌘⇧C 应继续复制并附带路径")
+        clock = 15.04
         view.keyDown(with: keyDown(kVK_Return, flags: [], at: 15.04, source: external))
         check(copied == [resized], "回车仍可完成截图")
         view.handleToolbarAction(.confirmCopy)
         check(copied == [resized, resized], "工具栏复制仍可完成截图")
+        clock = 15.045
         view.keyDown(with: keyDown(kVK_ANSI_C, flags: [], at: 15.045, source: external))
         check(copied.count == 3 && copied.last == resized, "不带 ⌘ 的单键复制不受影响")
         copied.removeAll()
         for i in 0..<2 {
             let time = 15.05 + Double(i) * 0.08
+            clock = time
             view.mouseDown(with: mouse(.leftMouseDown, 210, 200, time))
+            clock = time + 0.02
             view.mouseUp(with: mouse(.leftMouseUp, 210, 200, time + 0.02))
             check(copied.count == i, "单击不复制，双击仍能完成截图")
         }
         copied.removeAll()
+        clock = 16.0
         view.beginTextEditing(at: CGPoint(x: 230, y: 210))
         view.keyDown(with: copy(at: 16, source: external))
         check(copied.isEmpty && view.isEditingText, "编辑文字时复制不应结束截图")
         view.cancelTextEditing()
 
-        // 私有事件源与未按物理 ⌘ 的外部合成 ⌘C 均应拦截；物理 ⌘ 按住时，同 PID 改键工具转发的 flagsChanged + ⌘C 必须放行
+        // 私有事件源与未按物理 ⌘ 的外部合成 flagsChanged + ⌘C 均应拦截；物理 ⌘（pid == 0）按住时，同 PID 改键器转发必须放行
         drag(210, 200, to: 220, 210, ending: 17)
+        clock = 17.04
         check(view.performKeyEquivalent(with: copy(at: 17.04, source: external, privateSource: true)) && copied.isEmpty,
               "私有事件源的外部合成 ⌘C 应被拦截")
-        hardwareCommandDown = false
+        clock = 17.05
         view.flagsChanged(with: flagsChanged(kVK_Command, flags: .maskCommand, at: 17.05, source: external))
+        clock = 17.06
         check(view.performKeyEquivalent(with: copy(at: 17.06, source: external)) && copied.isEmpty,
               "未按下物理 ⌘ 时，外部工具合成按下 ⌘ 后紧跟 ⌘C 应被拦截")
+        clock = 17.07
         view.flagsChanged(with: flagsChanged(kVK_Command, flags: [], at: 17.07, source: external))
-        hardwareCommandDown = true
+        clock = 17.075
+        view.flagsChanged(with: flagsChanged(kVK_Command, flags: .maskCommand, at: 17.075, source: 0))
+        clock = 17.08
         view.flagsChanged(with: flagsChanged(kVK_Command, flags: .maskCommand, at: 17.08, source: external))
+        clock = 17.09
         check(view.performKeyEquivalent(with: copy(at: 17.09, source: external)) && copied.count == 1,
               "物理 ⌘ 按住时，同 PID 改键工具转发的 flagsChanged 与 ⌘C 应立即放行")
+        clock = 17.10
         view.flagsChanged(with: flagsChanged(kVK_Command, flags: [], at: 17.10, source: external))
-        hardwareCommandDown = false
+        view.flagsChanged(with: flagsChanged(kVK_Command, flags: [], at: 17.105, source: 0))
         copied.removeAll()
 
-        // 标注绘制、移动、缩放与擦除拖拽后均应屏蔽外部 ⌘C，且不得误复制选中标注
+        // 标注绘制、移动、缩放、擦除拖拽及纯单击选中标注后均应屏蔽外部 ⌘C，且不得误复制选中标注
         view.selection = CGRect(x: 100, y: 100, width: 320, height: 220)
         view.activeTool = .rect
         drag(140, 140, to: 240, 200, ending: 18)
         check(view.doc.objects.count == 1 && view.selectedObjectIndex == 0, "矩形标注应已创建并选中")
         view.copiedAnnotation = nil
+        clock = 18.04
         check(view.performKeyEquivalent(with: copy(at: 18.04, source: external)) && copied.isEmpty && view.copiedAnnotation == nil,
               "绘制标注松手后的外部 ⌘C 不应退出截图或复制标注")
 
         view.activeTool = nil
         drag(140, 170, to: 165, 185, ending: 19)
         check(view.selectedObjectIndex == 0, "拖拽已有标注应保持选中态")
+        clock = 19.04
         check(view.performKeyEquivalent(with: copy(at: 19.04, source: external)) && copied.isEmpty && view.copiedAnnotation == nil,
               "移动标注松手后的外部 ⌘C 不应误复制标注图形")
+        clock = 19.05
         check(view.performKeyEquivalent(with: copy(at: 19.05, source: 0)) && copied.isEmpty && view.copiedAnnotation != nil,
               "选中标注时手动按 ⌘C 应正常复制标注图形")
         view.copiedAnnotation = nil
 
+        // ②b 未发生 mouseDragged 的纯左键单击选中标注后，窗口内外部 ⌘C 既不导出退出也不覆盖 copiedAnnotation
+        view.selectedObjectIndex = nil
+        let clickAnnoPt = CGPoint(x: 165, y: 185)
+        clock = 19.50
+        view.mouseDown(with: mouse(.leftMouseDown, clickAnnoPt.x, clickAnnoPt.y, 19.50))
+        clock = 19.52
+        view.mouseUp(with: mouse(.leftMouseUp, clickAnnoPt.x, clickAnnoPt.y, 19.52))
+        check(view.selectedObjectIndex == 0, "纯左键单击已有标注应选中该标注")
+        clock = 19.58
+        check(view.performKeyEquivalent(with: copy(at: 19.58, source: external)) && copied.isEmpty && view.copiedAnnotation == nil,
+              "纯左键单击标注后的外部 ⌘C 不应退出截图或覆盖 copiedAnnotation")
+
         if let handlePt = view.doc.objects[0].editableHandles().first?.point {
             drag(handlePt.x, handlePt.y, to: handlePt.x + 15, handlePt.y + 10, ending: 20)
+            clock = 20.04
             check(view.performKeyEquivalent(with: copy(at: 20.04, source: external)) && copied.isEmpty && view.copiedAnnotation == nil,
                   "缩放标注松手后的外部 ⌘C 不应误复制标注或退出截图")
         }
 
         view.activeTool = .eraser
         drag(150, 150, to: 260, 220, ending: 21)
+        clock = 21.04
         check(view.performKeyEquivalent(with: copy(at: 21.04, source: external)) && copied.isEmpty,
               "橡皮擦拖拽松手后的外部 ⌘C 应被拦截")
         view.activeTool = nil
 
-        // 拖拽中途按 Esc 取消后再松开左键，仍应拦截随后的外部 ⌘C
+        // 拖拽中途按 Esc / 右键取消后再松开左键，仍应拦截随后的外部 ⌘C
+        clock = 22.0
         view.mouseDown(with: mouse(.leftMouseDown, 150, 150, 22.0))
+        clock = 22.05
         view.mouseDragged(with: mouse(.leftMouseDragged, 210, 190, 22.05))
+        clock = 22.08
         view.keyDown(with: keyDown(kVK_Escape, flags: [], at: 22.08, source: 0))
+        clock = 22.1
         view.mouseUp(with: mouse(.leftMouseUp, 210, 190, 22.1))
+        clock = 22.14
         check(view.performKeyEquivalent(with: copy(at: 22.14, source: external)) && copied.isEmpty,
               "拖拽中途 Esc 取消后再松手，外部 ⌘C 仍应被拦截")
 
-        // 经 OverlayWindow.sendEvent 派发的子视图（工具栏抓手等）拖拽松手后同样受保护
+        // 经 OverlayWindow.sendEvent 派发的子视图拖拽与 flagsChanged 同步验证
         let hostWindow = OverlayWindow(screen: screen, contentView: view)
         let gripInView = CGPoint(x: view.toolbar.frame.minX + 6, y: view.toolbar.frame.midY)
         func winMouse(_ type: NSEvent.EventType, _ pt: CGPoint, _ time: TimeInterval) -> NSEvent {
@@ -306,18 +405,140 @@ enum ReleaseOverlayCopyTests {
                                modifierFlags: [], timestamp: time, windowNumber: hostWindow.windowNumber,
                                context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
         }
+        clock = 23.0
         hostWindow.sendEvent(winMouse(.leftMouseDown, gripInView, 23.0))
+        clock = 23.05
         hostWindow.sendEvent(winMouse(.leftMouseDragged, CGPoint(x: gripInView.x + 24, y: gripInView.y + 8), 23.05))
+        clock = 23.1
         hostWindow.sendEvent(winMouse(.leftMouseUp, CGPoint(x: gripInView.x + 24, y: gripInView.y + 8), 23.1))
+        clock = 23.14
         check(view.performKeyEquivalent(with: copy(at: 23.14, source: external)) && copied.isEmpty,
               "拖动覆盖层子视图松手后的外部 ⌘C 应被拦截")
+        // 经 OverlayWindow.sendEvent 收到硬件 pid == 0 flagsChanged 时，改键器转发 ⌘C 放行
+        clock = 23.145
+        hostWindow.sendEvent(flagsChanged(kVK_Command, flags: .maskCommand, at: 23.145, source: 0))
+        clock = 23.148
+        check(view.performKeyEquivalent(with: copy(at: 23.148, source: external)) && copied.count == 1,
+              "经 OverlayWindow.sendEvent 收到硬件 ⌘ 按下时，改键器转发 ⌘C 应放行")
+        clock = 23.149
+        hostWindow.sendEvent(flagsChanged(kVK_Command, flags: [], at: 23.149, source: 0))
+        copied.removeAll()
+        clock = 23.15
         check(view.performKeyEquivalent(with: copy(at: 23.15, source: 0)) && copied.count == 1,
               "拖动覆盖层子视图松手后手动按 ⌘C 应正常导出")
         hostWindow.contentView = nil
 
+        // ②a 未发生 mouseDragged 的纯左键单击自动吸附选区后，窗口内外部合成 ⌘C 必须被拦截
+        do {
+            let snapRect = CGRect(x: 90, y: 90, width: 260, height: 180)
+            let snapGlobal = snapRect.offsetBy(dx: screen.frame.minX, dy: 0)
+            let snapWinItem = WindowSnapshotItem(windowID: 101, ownerPID: getpid(), ownerName: "SnapTarget", globalBounds: snapGlobal, layer: 0)
+            let snapDetector = RegionDetector(windows: [snapWinItem], chrome: .empty, primaryScreenHeight: screen.frame.maxY, snapMode: .windowOnly)
+            var snapClock: TimeInterval = 40.0
+            let snapView = OverlayView(
+                snapshot: view.snapshot, regionDetector: snapDetector,
+                initialColorIndex: 0, initialLineWidth: 2, colorCopyFormat: .hex,
+                showShortcutTips: false, lastHistorySelection: nil, pinHint: "",
+                initialHardwareCommandDown: { false },
+                monotonicClock: { snapClock }
+            )
+            var snapCopied: [CGRect] = []
+            snapView.onFinishCopy = { _, _, r in snapCopied.append(r) }
+            let clickPt = CGPoint(x: snapRect.midX, y: snapRect.midY)
+            snapView.updateAutoSnap(at: clickPt, immediate: true)
+            check(snapView.hoveredAutoRect == snapRect, "自动吸附应高亮目标窗口")
+            snapView.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: snapView.convert(clickPt, to: nil),
+                                                        modifierFlags: [], timestamp: 40.0, windowNumber: 0, context: nil,
+                                                        eventNumber: 0, clickCount: 1, pressure: 1)!)
+            snapClock = 40.02
+            snapView.mouseUp(with: NSEvent.mouseEvent(with: .leftMouseUp, location: snapView.convert(clickPt, to: nil),
+                                                      modifierFlags: [], timestamp: 40.02, windowNumber: 0, context: nil,
+                                                      eventNumber: 0, clickCount: 1, pressure: 1)!)
+            check(snapView.selection == snapRect && snapCopied.isEmpty, "纯左键单击应自动吸附锁定选区")
+            snapClock = 40.06
+            check(snapView.performKeyEquivalent(with: copy(at: 40.06, source: external, privateSource: true)) && snapCopied.isEmpty,
+                  "纯左键单击自动吸附选区后 40ms 收到外部 ⌘C 应被拦截")
+            snapClock = 40.50
+            check(snapView.performKeyEquivalent(with: copy(at: 40.50, source: external)) && snapCopied.isEmpty,
+                  "纯左键单击自动吸附选区后 480ms（0.75s 内）外部 ⌘C 仍应被拦截")
+            snapClock = 40.77
+            check(snapView.performKeyEquivalent(with: copy(at: 40.77, source: external)) && snapCopied == [snapRect],
+                  "纯左键单击自动吸附选区超过 0.75s 后，外部宏 ⌘C 应恢复放行")
+            snapView.barcodeScanTask?.cancel()
+            snapView.clearSessionCallbacks()
+            snapDetector.cancelBackgroundWork()
+        }
+
+        // ⑦ 含 ⌘ 快捷键启动截屏初始化为 true 后：错过松手 flagsChanged 时由硬件左键事件自动对账清零；全程按住 ⌘ 时仍放行改键器
+        do {
+            func cgMouse(_ type: CGEventType, _ x: CGFloat, _ y: CGFloat, flags: CGEventFlags, at time: TimeInterval, source: Int64) -> NSEvent {
+                let ev = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: x, y: y), mouseButton: .left)!
+                ev.flags = flags
+                ev.timestamp = UInt64(time * 1_000_000_000)
+                ev.setIntegerValueField(.eventSourceUnixProcessID, value: source)
+                return NSEvent(cgEvent: ev)!
+            }
+            var launchClock: TimeInterval = 50.0
+            let launchView = OverlayView(
+                snapshot: view.snapshot,
+                regionDetector: RegionDetector(windows: [], chrome: .empty, primaryScreenHeight: height, snapMode: .off),
+                initialColorIndex: 0, initialLineWidth: 2, colorCopyFormat: .hex,
+                showShortcutTips: false, lastHistorySelection: nil, pinHint: "",
+                initialHardwareCommandDown: { true },
+                monotonicClock: { launchClock }
+            )
+            var launchCopied: [CGRect] = []
+            launchView.onFinishCopy = { _, _, r in launchCopied.append(r) }
+            let box = CGRect(x: 120, y: 120, width: 220, height: 160)
+            launchView.selection = box
+            // 场景 A：用户在收到 flagsChanged 前松开了 ⌘，随后真实硬件左键点击选区内部（pid == 0, 无 .command）
+            launchView.mouseDown(with: cgMouse(.leftMouseDown, 180, 180, flags: [], at: 50.0, source: 0))
+            launchClock = 50.02
+            launchView.mouseUp(with: cgMouse(.leftMouseUp, 180, 180, flags: [], at: 50.02, source: 0))
+            check(launchView.selection == box, "硬件点击选区内部应保持选区锁定")
+            launchClock = 50.06
+            check(launchView.performKeyEquivalent(with: copy(at: 50.06, source: external)) && launchCopied.isEmpty,
+                  "含 ⌘ 启动快捷键初始化为 true 且错过松手 flagsChanged 后，硬件左键交互应对账清零并拦截外部 ⌘C")
+
+            // 场景 B：全程按住物理 ⌘ 进行左键点击（pid == 0, 含 .command），改键器转发 ⌘C 仍应正常放行；外部合成鼠标不应误清
+            let heldView = OverlayView(
+                snapshot: view.snapshot,
+                regionDetector: RegionDetector(windows: [], chrome: .empty, primaryScreenHeight: height, snapMode: .off),
+                initialColorIndex: 0, initialLineWidth: 2, colorCopyFormat: .hex,
+                showShortcutTips: false, lastHistorySelection: nil, pinHint: "",
+                initialHardwareCommandDown: { true },
+                monotonicClock: { launchClock }
+            )
+            var heldCopied: [CGRect] = []
+            heldView.onFinishCopy = { _, _, r in heldCopied.append(r) }
+            heldView.selection = box
+            launchClock = 51.0
+            heldView.mouseDown(with: cgMouse(.leftMouseDown, 180, 180, flags: .maskCommand, at: 51.0, source: 0))
+            launchClock = 51.02
+            heldView.mouseUp(with: cgMouse(.leftMouseUp, 180, 180, flags: .maskCommand, at: 51.02, source: 0))
+            launchClock = 51.04
+            heldView.mouseDown(with: cgMouse(.leftMouseDown, 220, 180, flags: [], at: 51.04, source: external))
+            launchClock = 51.05
+            heldView.mouseUp(with: cgMouse(.leftMouseUp, 220, 180, flags: [], at: 51.05, source: external))
+            check(heldView.selection == box && heldCopied.isEmpty, "两次错开位置的点击应保持选区且不触发双击复制")
+            launchClock = 51.06
+            check(heldView.performKeyEquivalent(with: copy(at: 51.06, source: external)) && heldCopied == [box],
+                  "全程按住物理 ⌘ 点击时，改键器转发 ⌘C 仍应正常放行且不受外部合成鼠标干扰")
+            launchClock = 51.07
+            heldView.flagsChanged(with: flagsChanged(kVK_Command, flags: [], at: 51.07, source: 0))
+            heldCopied.removeAll()
+            launchClock = 51.08
+            check(heldView.performKeyEquivalent(with: copy(at: 51.08, source: external)) && heldCopied.isEmpty,
+                  "随后松开物理 ⌘（pid == 0 flagsChanged）应恢复拦截外部 ⌘C")
+            launchView.barcodeScanTask?.cancel()
+            launchView.clearSessionCallbacks()
+            heldView.barcodeScanTask?.cancel()
+            heldView.clearSessionCallbacks()
+        }
+
         view.barcodeScanTask?.cancel()
         view.clearSessionCallbacks()
-        print("  ✓ 区域截图拖拽后的外部复制保护")
+        print("  ✓ 区域截图左键交互后的外部复制保护")
     }
 
     /// 用等长样本比较同一次运行的卡片，避免字数、字体版本或屏幕倍率影响判断。

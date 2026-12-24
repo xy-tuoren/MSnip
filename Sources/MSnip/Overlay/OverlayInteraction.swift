@@ -132,17 +132,17 @@ extension OverlayView {
         updateAutoSnap(at: p, previousPoint: prevPt)
     }
 
-    /// 统一记录覆盖层及其子视图内的左键拖拽结束时刻（窗口与画布共用，同一事件多次调用幂等）。
+    /// 统一记录覆盖层及其子视图内的全部左键交互，并用真实硬件左键修饰位对账初始 ⌘ 状态（窗口与画布共用，同一事件多次调用幂等）。
     func noteLeftMouseEvent(_ event: NSEvent) {
+        let sourcePID = Self.eventSourceProcessID(event)
+        let cmdPresent = event.modifierFlags.contains(.command)
         switch event.type {
         case .leftMouseDown:
-            didDragLeftMouse = false
+            externalCopyGuard.noteLeftMouseDown(sourcePID: sourcePID, commandFlagPresent: cmdPresent)
         case .leftMouseDragged:
-            didDragLeftMouse = true
+            externalCopyGuard.noteLeftMouseDragged(sourcePID: sourcePID, commandFlagPresent: cmdPresent)
         case .leftMouseUp:
-            lastDragEnd = didDragLeftMouse
-                ? (event.timestamp > 0 ? event.timestamp : ProcessInfo.processInfo.systemUptime)
-                : nil
+            externalCopyGuard.noteLeftMouseUp(at: monotonicClock(), sourcePID: sourcePID, commandFlagPresent: cmdPresent)
         default:
             break
         }

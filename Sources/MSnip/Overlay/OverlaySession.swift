@@ -573,6 +573,8 @@ final class OverlayWindow: NSPanel {
         switch event.type {
         case .leftMouseDown, .leftMouseDragged, .leftMouseUp:
             overlayView?.noteLeftMouseEvent(event)
+        case .flagsChanged:
+            overlayView?.noteFlagsChangedEvent(event)
         default:
             break
         }
