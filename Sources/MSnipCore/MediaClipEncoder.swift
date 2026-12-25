@@ -672,12 +672,20 @@ public enum MP4AudioTrackMode: String, CaseIterable, Codable, Sendable {
 
 /// 选区录屏可调参数模型（支持持久化、旧配置无损迁移与跨会话生效）
 public struct RecordingOptions: Equatable, Codable, Sendable {
+    public static var supportedCountdownSeconds: [Int] { [0, 3, 5] }
+    public static var defaultCountdownSeconds: Int { 3 }
+
+    public static func normalizedCountdownSeconds(_ value: Int) -> Int {
+        value <= 0 ? 0 : (value >= 5 ? 5 : 3)
+    }
+
     public var gifFPS: Int = 12
     public var gifMaxLongSide: Int = 960
     public var mp4FPS: Int = 30
     public var mp4FPSMode: MP4FrameRateMode = .fps30
     public var mp4Resolution: MP4ResolutionPreset = .high
     public var mp4AudioTrackMode: MP4AudioTrackMode = .mixed
+    public var countdownSeconds: Int = 3
     public var showsCursor: Bool = true
     public var captureSystemAudio: Bool = false
     public var captureMicrophone: Bool = false
@@ -689,6 +697,7 @@ public struct RecordingOptions: Equatable, Codable, Sendable {
         mp4FPSMode: MP4FrameRateMode = .fps30,
         mp4Resolution: MP4ResolutionPreset = .high,
         mp4AudioTrackMode: MP4AudioTrackMode = .mixed,
+        countdownSeconds: Int = 3,
         showsCursor: Bool = true,
         captureSystemAudio: Bool = false,
         captureMicrophone: Bool = false
@@ -699,13 +708,14 @@ public struct RecordingOptions: Equatable, Codable, Sendable {
         self.mp4FPSMode = mp4FPSMode
         self.mp4Resolution = mp4Resolution
         self.mp4AudioTrackMode = mp4AudioTrackMode
+        self.countdownSeconds = Self.normalizedCountdownSeconds(countdownSeconds)
         self.showsCursor = showsCursor
         self.captureSystemAudio = captureSystemAudio
         self.captureMicrophone = captureMicrophone
     }
 
     private enum CodingKeys: String, CodingKey {
-        case gifFPS, gifMaxLongSide, mp4FPS, mp4FPSMode, mp4Resolution, mp4AudioTrackMode, showsCursor, captureSystemAudio, captureMicrophone
+        case gifFPS, gifMaxLongSide, mp4FPS, mp4FPSMode, mp4Resolution, mp4AudioTrackMode, countdownSeconds, showsCursor, captureSystemAudio, captureMicrophone
     }
 
     public init(from decoder: Decoder) throws {
@@ -719,6 +729,7 @@ public struct RecordingOptions: Equatable, Codable, Sendable {
         mp4Resolution = try c.decodeIfPresent(MP4ResolutionPreset.self, forKey: .mp4Resolution) ?? .high
         // 新版本的未知音轨模式只回退该字段，保留用户其余录制偏好。
         mp4AudioTrackMode = (try? c.decode(MP4AudioTrackMode.self, forKey: .mp4AudioTrackMode)) ?? .mixed
+        countdownSeconds = Self.normalizedCountdownSeconds((try? c.decode(Int.self, forKey: .countdownSeconds)) ?? 3)
         showsCursor = try c.decodeIfPresent(Bool.self, forKey: .showsCursor) ?? true
         captureSystemAudio = try c.decodeIfPresent(Bool.self, forKey: .captureSystemAudio) ?? false
         captureMicrophone = try c.decodeIfPresent(Bool.self, forKey: .captureMicrophone) ?? false

@@ -67,7 +67,7 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
     var saveDirPathLabel: NSTextField!
     var screenPermRow: GeekCustomDrawView!; var axPermRow: GeekCustomDrawView!
     var screenPermBtn: GeekButton!; var axPermBtn: GeekButton!
-    let modeControls = GeneralModeControls()
+    var modeControls = GeneralModeControls()
     let ocrLatex = OCRLatexSettingsControls()
     var inlineFieldBindings: [ObjectIdentifier: InlineFieldBinding] = [:]
 

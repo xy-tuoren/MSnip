@@ -1326,7 +1326,7 @@
 "长图贴到屏幕 (%@)" = "Pin to screen (%@)";
 "保存长图到默认目录（按住 ⌥ 点击另存为）" = "Save to the default folder (⌥-click to Save As)";
 "取消长截图 (Esc)" = "Cancel (Esc)";
-"完成并复制长图到剪贴板 (⌘↩ / ↩)" = "Finish and copy to the clipboard (⌘↩ / ↩)";
+"完成并复制长图到剪贴板 (⌘C / ⌘↩)" = "Finish and copy to the clipboard (⌘C / ⌘↩)";
 
 /* Overlay/OverlayHUDViews.swift (shortcut tips panel) */
 "单击 / 拖拽" = "Click / Drag";
@@ -2108,3 +2108,7 @@
 "↩ 纠错 · ⇧↩ 换行" = "↩ Proofread · ⇧↩ New line";
 "↩ 解释 · ⇧↩ 换行" = "↩ Explain · ⇧↩ New line";
 "%@：%@\n\n点击右上角设置图标可检查大模型 API Key 或切换其他大模型服务。" = "%@: %@\n\nClick the settings icon at the top right to check your LLM API key or switch LLM services.";
+"录屏倒计时" = "Recording countdown";
+"3 秒" = "3 s";
+"5 秒" = "5 s";
+"点击开始录制后的准备倒计时；设为「无」可立即开始录制" = "Countdown before recording starts; choose None to start immediately";

@@ -1,3 +1,5 @@
+import Foundation
+
 /// 只凭画面分不清「页面滚了」和「页面自己变了」：开始截图后加载出的广告、闲置时收到的新消息
 /// 都会把正文推走。会话按用户最近一次操作判断，闲置时的变化不参与定位，也不写进长图。
 public enum ScrollInputActivity {
@@ -18,5 +20,13 @@ public enum ScrollInputActivity {
         if autoScrolling { return true }
         guard secondsSinceInput.isFinite, secondsSinceInput >= 0 else { return true }
         return secondsSinceInput < secondsSinceStart && secondsSinceInput <= window
+    }
+
+    /// 长截图 `⌘C` 完成复制的事件源校验。
+    /// 仅接受真实物理键盘 / DriverKit HID（`sourcePID == 0`）或本进程内测试事件（`sourcePID == selfPID`），
+    /// 忽略外部划词工具向 HID 注入的合成 `⌘C`，避免长截图被误结束。
+    @inline(__always)
+    public static func shouldAcceptCopyShortcut(sourcePID: Int64, selfPID: Int64) -> Bool {
+        sourcePID == 0 || sourcePID == selfPID
     }
 }

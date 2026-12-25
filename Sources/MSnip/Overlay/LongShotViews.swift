@@ -528,7 +528,7 @@ final class LongShotControlBarView: NSView, GeekAXItemOwner {
         }
 
         let okRect = CGRect(x: x + 2, y: y, width: 76, height: h)
-        list.append(ButtonSlot(rect: okRect, tip: L("完成并复制长图到剪贴板 (⌘↩ / ↩)"), action: .finishCopy) { ctx, r, hov in
+        list.append(ButtonSlot(rect: okRect, tip: L("完成并复制长图到剪贴板 (⌘C / ⌘↩)"), action: .finishCopy) { ctx, r, hov in
             MSnipUITheme.drawPrimaryCTA(ctx: ctx, rect: r, radius: 6.5, hovered: hov)
             Self.drawLabel(L("完成"), symbol: "checkmark", in: r, color: .white, gap: 5)
         })

@@ -61,7 +61,9 @@ final class RegionRecordingSession {
     var accumulatedActiveTime: TimeInterval = 0
     var segmentStartMediaTime: TimeInterval?
     var paused = false
+    var recordingStarted = false
     var closed = false
+    var skipStreamStartForTesting = false
 
     var guardState = RecordingGuardState()
     private var clockBox: RecordingClockBox?
@@ -113,7 +115,7 @@ final class RegionRecordingSession {
         case .toggleInteractionHUD:
             let next = !controlBar.interactionHUDEnabled
             controlBar.interactionHUDEnabled = next; overlayCompositor.isEnabled = next; onHUDPrefChanged?(next)
-            if let scr = targetScreen { repositionControlWindow(around: Self.toAppKitScreenRect(localTopLeft: localCaptureRect, on: scr), on: scr) }
+            repositionControlWindowOnTargetScreen()
         case .toggleDrawing:  toggleLiveDrawingMode()
         case .clearDrawings:  drawOverlayView.clearAll(notify: true)
         case .startRecording: beginStreamRecording()
@@ -127,8 +129,10 @@ final class RegionRecordingSession {
     }
 
     func beginStreamRecording() {
-        guard !closed, countdownTimer != nil, !controlBar.isRecording, let screen = targetScreen else { return }
+        guard !closed, !recordingStarted, !controlBar.isRecording, let screen = targetScreen else { return }
+        recordingStarted = true
         endCountdown()
+        if skipStreamStartForTesting { return }
         let fmt = controlBar.format
         var activeOptions = recordingOptions
         let wantMic = (fmt == .mp4 && recordingOptions.captureMicrophone && MicrophoneCapture.isAuthorized)
@@ -157,7 +161,7 @@ final class RegionRecordingSession {
         let fpsTag = fmt == .mp4 ? " \(resolvedMP4FPS)fps" : " \(activeOptions.clampedGifFPS)fps"
         beginRecordingGuards(fpsTag: fpsTag)
         borderView.statusText = activeRecordingStatusText()
-        repositionControlWindow(around: Self.toAppKitScreenRect(localTopLeft: localCaptureRect, on: screen), on: screen)
+        repositionControlWindowOnTargetScreen()
 
         let clock = RecordingClockBox(offset: accumulatedActiveTime, segStart: now)
         self.clockBox = clock
@@ -246,9 +250,7 @@ final class RegionRecordingSession {
         let dur = currentActiveDuration()
         let prevW = controlBar.frame.width
         controlBar.elapsedSeconds = dur
-        if controlBar.frame.width != prevW, let scr = targetScreen {
-            repositionControlWindow(around: Self.toAppKitScreenRect(localTopLeft: localCaptureRect, on: scr), on: scr)
-        }
+        if controlBar.frame.width != prevW { repositionControlWindowOnTargetScreen() }
         if !paused, overlayCompositor.pollTransientHUD(at: dur) {
             clockBox?.markOverlayDirty()
             requestOverlayReplay()
@@ -276,9 +278,7 @@ final class RegionRecordingSession {
         endRecordingGuards()
         borderView.statusStyle = .stitching
         borderView.statusText = L("正在封装 %@…", controlBar.format.badgeTitle)
-        if let screen = targetScreen {
-            repositionControlWindow(around: Self.toAppKitScreenRect(localTopLeft: localCaptureRect, on: screen), on: screen)
-        }
+        repositionControlWindowOnTargetScreen()
 
         let fallback = initialFrame
         let fmt = controlBar.format
@@ -342,9 +342,7 @@ extension RegionRecordingSession {
         endRecordingGuards()
         microphoneCapture.stop()
         streamSampler.stop()
-        if let m = localKeyMonitor { NSEvent.removeMonitor(m); localKeyMonitor = nil }
-        if let g = globalKeyMonitor { NSEvent.removeMonitor(g); globalKeyMonitor = nil }
-        if let gm = globalMouseMonitor { NSEvent.removeMonitor(gm); globalMouseMonitor = nil }
+        removeInputMonitors()
         FloatingTooltipHUD.hideAll()
         borderWindow?.orderOut(nil); borderWindow = nil
         drawWindow?.orderOut(nil); drawWindow = nil
@@ -625,6 +623,17 @@ extension RegionRecordingSession {
             return mods + sp
         }
         return KeyCombo.from(event: event)?.displayString
+    }
+
+    @inline(never) func removeInputMonitors() {
+        if let m = localKeyMonitor { NSEvent.removeMonitor(m); localKeyMonitor = nil }
+        if let g = globalKeyMonitor { NSEvent.removeMonitor(g); globalKeyMonitor = nil }
+        if let gm = globalMouseMonitor { NSEvent.removeMonitor(gm); globalMouseMonitor = nil }
+    }
+
+    @inline(never) func repositionControlWindowOnTargetScreen() {
+        guard let screen = targetScreen else { return }
+        repositionControlWindow(around: Self.toAppKitScreenRect(localTopLeft: localCaptureRect, on: screen), on: screen)
     }
 
     func repositionControlWindow(around screenRect: NSRect, on screen: NSScreen) {
