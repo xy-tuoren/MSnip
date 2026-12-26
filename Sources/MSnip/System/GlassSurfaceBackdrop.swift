@@ -250,9 +250,9 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
         // .clear 会透出底字。保留系统模糊，避免白底网页上的图标和文字混在一起。
         gv.style = .regular
         gv.cornerRadius = (role == .window && cornerRadius <= 0) ? 16.0 : cornerRadius
-        // tintColor 只影响系统着色，无法稳定压暗亮背景。用玻璃自身的圆角底色衬白字，不裁切折光边缘。
+        // tintColor 只影响系统着色，无法稳定压暗亮背景或提亮暗背景。用玻璃自身的圆角底色稳住深浅模式对比度，不裁切折光边缘。
         gv.layer?.cornerRadius = gv.cornerRadius
-        gv.layer?.backgroundColor = dark ? MSnipUITheme.rgba(0x0A0D14A8).cgColor : nil
+        gv.layer?.backgroundColor = MSnipUITheme.rgba(dark ? 0x0A0D14A8 : (role == .window ? 0xF4F7FCA8 : 0xF5F7FCC4)).cgColor
         // 兼容 macOS 26 SDK 编译（CI 环境）与 macOS 27+ 运行时动态光学交互
         if #available(macOS 27.0, *), gv.responds(to: Selector(("setEffectIsInteractive:"))) {
             gv.setValue(isInteractiveGlass, forKey: "effectIsInteractive")
