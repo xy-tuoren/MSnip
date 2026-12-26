@@ -68,6 +68,110 @@ enum ReleaseRecordingTests {
         print("  ✓ 倒计时 Esc 返回、× 直接取消、回车和小键盘 Enter 立即开始")
     }
 
+    /// 验证 0 秒直录路径、自定义 5 秒倒计时路径与防重入幂等，以及长截图 ⌘C 来源校验。
+    private static func checkZeroAndCustomCountdownAndLongShotCopy() async throws {
+        guard let screen = NSScreen.main else { ReleaseTranslationTests.fail("录屏测试缺少屏幕") }
+        let offscreen = NSRect(x: -24000, y: -24000, width: 360, height: 240)
+        let area = CGRect(x: 40, y: 60, width: 320, height: 180)
+
+        // 1) 0 秒直录：跳过倒计时圆环与 countdownTimer，drawWindow 保持不抢焦点，且防重入幂等
+        do {
+            let session = RegionRecordingSession()
+            defer { session.cancel() }
+            session.targetScreen = screen
+            session.localCaptureRect = area
+            session.recordingOptions = RecordingOptions(countdownSeconds: 0)
+            let control = RegionRecordingSession.makeBarPanel(session.controlBar, pad: RecordingControlBarView.shadowPad, radius: 12)
+            let draw = RegionRecordingSession.makeDrawPanel(frame: offscreen, contentView: session.drawOverlayView)
+            control.alphaValue = 0; draw.alphaValue = 0
+            session.controlWindow = control; session.drawWindow = draw
+            session.skipStreamStartForTesting = true
+            session.startCountdownThenRecord()
+            guard session.recordingStarted,
+                  session.countdownTimer == nil, session.borderView.countdownNumber == nil,
+                  !draw.allowKey, !draw.isKeyWindow
+            else { ReleaseTranslationTests.fail("0 秒直录路径状态异常") }
+            // 并发/重复触发 beginStreamRecording 必须严格幂等
+            session.beginStreamRecording()
+            session.startCountdownThenRecord()
+            guard session.recordingStarted, session.countdownTimer == nil else {
+                ReleaseTranslationTests.fail("0 秒直录防重入失败")
+            }
+        }
+
+        // 2) 自定义 5 秒倒计时：显示初始数字 5，按开始后防重入幂等
+        do {
+            let session = RegionRecordingSession()
+            defer { session.cancel() }
+            session.targetScreen = screen
+            session.localCaptureRect = area
+            session.recordingOptions = RecordingOptions(countdownSeconds: 5)
+            let control = RegionRecordingSession.makeBarPanel(session.controlBar, pad: RecordingControlBarView.shadowPad, radius: 12)
+            let draw = RegionRecordingSession.makeDrawPanel(frame: offscreen, contentView: session.drawOverlayView)
+            control.alphaValue = 0; draw.alphaValue = 0
+            session.controlWindow = control; session.drawWindow = draw
+            session.skipStreamStartForTesting = true
+            session.startCountdownThenRecord()
+            guard session.countdownTimer != nil, session.borderView.countdownNumber == 5,
+                  session.controlBar.countdownNumber == 5, draw.allowKey
+            else { ReleaseTranslationTests.fail("5 秒倒计时初始化异常") }
+            session.beginStreamRecording()
+            session.beginStreamRecording()
+            guard session.recordingStarted, session.countdownTimer == nil, !draw.allowKey
+            else { ReleaseTranslationTests.fail("倒计时转直录幂等或焦点释放异常") }
+        }
+
+        // 3) 长截图 ⌘C：外部进程合成 ⌘C 必须忽略，本进程/物理 ⌘C 触发 .copied 导出
+        do {
+            let w = 128, h = 200
+            guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { ReleaseTranslationTests.fail("长截图测试画布创建失败") }
+            for y in stride(from: 0, to: h, by: 4) {
+                ctx.setFillColor(red: CGFloat(y % 64) / 64.0, green: 0.4, blue: 0.8, alpha: 1)
+                ctx.fill(CGRect(x: 0, y: y, width: w, height: 4))
+            }
+            guard let frame = ctx.makeImage() else { ReleaseTranslationTests.fail("长截图测试图创建失败") }
+
+            let session = LongShotSession()
+            defer { session.cancel() }
+            _ = session.stitcher.ingest(frame: frame)
+            var copiedCount = 0
+            session.onComplete = { if case .copied = $0 { copiedCount += 1 } }
+
+            let selfPID = Int64(ProcessInfo.processInfo.processIdentifier)
+            guard let extCG = CGEvent(keyboardEventSource: nil, virtualKey: 8, keyDown: true) else {
+                ReleaseTranslationTests.fail("无法构造外部 ⌘C CGEvent")
+            }
+            extCG.flags = .maskCommand
+            extCG.setIntegerValueField(.eventSourceUnixProcessID, value: selfPID + 1000)
+            guard let extEvent = NSEvent(cgEvent: extCG) else {
+                ReleaseTranslationTests.fail("无法将外部 ⌘C CGEvent 转为 NSEvent")
+            }
+            guard !session.handleKey(extEvent, local: false), copiedCount == 0 else {
+                ReleaseTranslationTests.fail("外部进程合成 ⌘C 不应触发长截图完成复制")
+            }
+
+            guard let physCG = CGEvent(keyboardEventSource: nil, virtualKey: 8, keyDown: true) else {
+                ReleaseTranslationTests.fail("无法构造物理 ⌘C CGEvent")
+            }
+            physCG.flags = .maskCommand
+            physCG.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
+            guard let physEvent = NSEvent(cgEvent: physCG) else {
+                ReleaseTranslationTests.fail("无法将物理 ⌘C CGEvent 转为 NSEvent")
+            }
+            guard session.handleKey(physEvent, local: false) else {
+                ReleaseTranslationTests.fail("物理 ⌘C 未被长截图会话消费")
+            }
+            for _ in 0..<100 {
+                if copiedCount > 0 { break }
+                try await Task.sleep(nanoseconds: 20_000_000)
+            }
+            guard copiedCount == 1 else { ReleaseTranslationTests.fail("物理 ⌘C 未完成长图复制导出") }
+        }
+        print("  ✓ 0 秒直录、5 秒倒计时防重入与长截图 ⌘C 来源校验")
+    }
+
     private static func checkCleanup(in root: URL, suite: String, board: NSPasteboard) throws {
         final class FilePromise: NSObject, NSPasteboardItemDataProvider {
             var requested = false
@@ -118,6 +222,7 @@ enum ReleaseRecordingTests {
 
     static func run() async throws {
         checkPreRecordControls()
+        try await checkZeroAndCustomCountdownAndLongShotCopy()
         let config = try JSONDecoder().decode(AppConfig.self, from: Data("""
         {"recordingOptions":{"gifFPS":19,"showsCursor":false,"captureSystemAudio":true,
         "captureMicrophone":true,"mp4AudioTrackMode":"future"}}

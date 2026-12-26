@@ -42,6 +42,8 @@ final class LongShotSession {
     private var globalKeyMonitor: Any?
     private var localKeyMonitor: Any?
     private var wheelMonitor: Any?
+    private var copyKeyTap: CFMachPort?
+    private var copyKeyTapSource: CFRunLoopSource?
     /// 用户往长图一端外推的这一阵（atEnd：往下）：开头取的标记、开始与最近一次滚动的时间、累计滚动量（点）
     private struct EdgePush {
         let atEnd: Bool
@@ -550,6 +552,38 @@ final class LongShotSession {
     }
 
     private func setupInputMonitors() {
+        if AXIsProcessTrusted(), copyKeyTap == nil, let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .defaultTap,
+            eventsOfInterest: 1 << CGEventType.keyDown.rawValue,
+            callback: { _, type, event, info in
+                guard let info else { return Unmanaged.passUnretained(event) }
+                let session = Unmanaged<LongShotSession>.fromOpaque(info).takeUnretainedValue()
+                let swallowed = MainActor.assumeIsolated { () -> Bool in
+                    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                        if let tap = session.copyKeyTap { CGEvent.tapEnable(tap: tap, enable: true) }
+                        return false
+                    }
+                    guard type == .keyDown, session.phase == .capturing,
+                          event.flags.intersection([.maskCommand, .maskShift, .maskAlternate, .maskControl]) == .maskCommand,
+                          event.getIntegerValueField(.keyboardEventKeycode) == 8,
+                          ScrollInputActivity.shouldAcceptCopyShortcut(
+                              sourcePID: event.getIntegerValueField(.eventSourceUnixProcessID),
+                              selfPID: Int64(ProcessInfo.processInfo.processIdentifier)
+                          ) else { return false }
+                    session.finishWithExport(mode: .copy)
+                    return true
+                }
+                return swallowed ? nil : Unmanaged.passUnretained(event)
+            },
+            userInfo: Unmanaged.passUnretained(self).toOpaque()
+        ), let source = CFMachPortCreateRunLoopSource(nil, tap, 0) {
+            copyKeyTap = tap
+            copyKeyTapSource = source
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+            CGEvent.tapEnable(tap: tap, enable: true)
+        }
         wheelMonitor = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { [weak self] ev in
             self?.handleWheel(ev)
         }
@@ -561,10 +595,16 @@ final class LongShotSession {
         }
     }
 
-    private func handleKey(_ event: NSEvent, local: Bool) -> Bool {
+    func handleKey(_ event: NSEvent, local: Bool) -> Bool {
         if event.keyCode == 53 { cancel(); return true }
         let command = event.shortcutModifiers == .command
         if (local || command) && (event.keyCode == 36 || event.keyCode == 76) {
+            finishWithExport(mode: .copy)
+        } else if command && (event.keyCode == 8 || event.charactersIgnoringModifiers?.lowercased() == "c") {
+            let sourcePID = event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) ?? 0
+            guard ScrollInputActivity.shouldAcceptCopyShortcut(
+                sourcePID: sourcePID, selfPID: Int64(ProcessInfo.processInfo.processIdentifier)
+            ) else { return false }
             finishWithExport(mode: .copy)
         } else if command && event.charactersIgnoringModifiers?.lowercased() == "z" {
             performUndoLastAppend()
@@ -620,6 +660,15 @@ final class LongShotSession {
         FloatingTooltipHUD.hideAll()
         autoScroller.stop()
         sampler.stop()
+        if let tap = copyKeyTap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
+            copyKeyTap = nil
+        }
+        if let src = copyKeyTapSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), src, .commonModes)
+            copyKeyTapSource = nil
+        }
         if let gm = globalKeyMonitor { NSEvent.removeMonitor(gm); globalKeyMonitor = nil }
         if let lm = localKeyMonitor { NSEvent.removeMonitor(lm); localKeyMonitor = nil }
         if let wm = wheelMonitor { NSEvent.removeMonitor(wm); wheelMonitor = nil }

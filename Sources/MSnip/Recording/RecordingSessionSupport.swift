@@ -167,15 +167,22 @@ extension RegionRecordingSession {
     }
 
     func startCountdownThenRecord() {
-        guard !closed, !controlBar.isRecording, countdownTimer == nil, let screen = targetScreen else { return }
+        guard !closed, !recordingStarted, !controlBar.isRecording, countdownTimer == nil, targetScreen != nil else { return }
+        let totalSeconds = RecordingOptions.normalizedCountdownSeconds(recordingOptions.countdownSeconds)
+        if totalSeconds == 0 {
+            repositionControlWindowOnTargetScreen()
+            drawWindow?.allowKey = false
+            beginStreamRecording()
+            return
+        }
         countdownStartedAt = CACurrentMediaTime()
         borderView.countdownFormatBadge = controlBar.format.badgeTitle
         borderView.countdownProgress = 1.0
         borderView.statusStyle = .warning
         borderView.statusText = L("Esc 返回调整 · ↩ 立即开始")
-        borderView.countdownNumber = 3
-        controlBar.countdownNumber = 3
-        repositionControlWindow(around: Self.toAppKitScreenRect(localTopLeft: localCaptureRect, on: screen), on: screen)
+        borderView.countdownNumber = totalSeconds
+        controlBar.countdownNumber = totalSeconds
+        repositionControlWindowOnTargetScreen()
         countdownTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.advanceCountdown() }
         }
@@ -195,12 +202,14 @@ extension RegionRecordingSession {
 
     private func advanceCountdown() {
         guard !closed, countdownTimer != nil else { return }
-        let totalDur: TimeInterval = 2.55
+        let totalSeconds = max(1, RecordingOptions.normalizedCountdownSeconds(recordingOptions.countdownSeconds))
+        let stepDur: TimeInterval = 0.85
+        let totalDur = TimeInterval(totalSeconds) * stepDur
         let elapsed = max(0, CACurrentMediaTime() - countdownStartedAt)
         let remain = totalDur - elapsed
         if remain <= 0 { beginStreamRecording(); return }
         borderView.countdownProgress = CGFloat(remain / totalDur)
-        let sec = min(3, max(1, Int(ceil(remain / 0.85))))
+        let sec = min(totalSeconds, max(1, Int(ceil(remain / stepDur))))
         if sec != controlBar.countdownNumber {
             borderView.countdownNumber = sec
             controlBar.countdownNumber = sec
@@ -211,9 +220,7 @@ extension RegionRecordingSession {
     func presentTrimSheet(videoURL: URL, format: RecordingFormat) {
         FloatingTooltipHUD.hideAll()
         borderWindow?.orderOut(nil); drawWindow?.orderOut(nil); controlWindow?.orderOut(nil); annotationBarWindow?.orderOut(nil)
-        if let m = localKeyMonitor { NSEvent.removeMonitor(m); localKeyMonitor = nil }
-        if let g = globalKeyMonitor { NSEvent.removeMonitor(g); globalKeyMonitor = nil }
-        if let gm = globalMouseMonitor { NSEvent.removeMonitor(gm); globalMouseMonitor = nil }
+        removeInputMonitors()
         let trimmer = RecordingTrimWindowController()
         let scale = max(1.0, targetScreen?.backingScaleFactor ?? 2.0)
         trimmer.onCopySnapshotFrame = { [weak self] cg in

@@ -609,4 +609,5 @@ func testMediaClipEditingAndConversion() {
     }
     check(sema.wait(timeout: .now() + 25) == .success, "端到端媒体剪辑与转码测试应在 25 秒内完成")
     check(asyncErrors.isEmpty, "媒体剪辑与转码失败: \(asyncErrors.joined(separator: "; "))")
+    testLongShotCopyAndCountdown()
 }
