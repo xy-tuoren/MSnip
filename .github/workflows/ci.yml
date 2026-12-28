@@ -32,8 +32,8 @@ jobs:
       contents: read
 
   build-and-test:
-    # GitHub 托管 xcode-27 运行机池当前持续排队超时，临时切回 macos-26 保持双架构 CI 畅通。
-    runs-on: macos-26
+    # 与本地发布包使用同一代 Apple 编译器，复用这台运行机完成优化回归和双架构打包。
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
 
@@ -57,6 +57,9 @@ jobs:
         run: |
           swift build
           swift run MSnipTests
+
+      - name: Test optimized build with the packaging toolchain
+        run: bash scripts/test-release.sh
 
       - name: Package Apple silicon and Intel builds
         run: |

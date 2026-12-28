@@ -299,7 +299,43 @@ enum DebugSettingsPersistenceAudit {
         expect(!recWin.isRecordingHotKey && tapActive, "Losing focus must also end canvas shortcut recording")
         recWin.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: recWin.window))
         failures += auditAppSwitch()
+        failures += auditTranslationSwitch()
+        failures += auditAnnotationPreferences()
+        failures += auditPolylineInput()
+        failures += auditToolbarSymbols()
         return failures
+    }
+
+    /// 划词浮窗可能没收到单独的失焦事件。流式翻译中第一次切到外部应用就应该关闭。
+    private static func auditTranslationSwitch() -> [String] {
+        let translation = TextTranslateWindowController()
+        translation.debugPrepareParallelForAudit()
+        guard let panel = translation.window else { return ["Missing translation panel"] }
+        panel.alphaValue = 0
+        panel.ignoresMouseEvents = true
+        panel.orderFront(nil)
+        defer { if panel.isVisible { translation.isPinned = false; panel.close() } }
+        var closes = 0
+        translation.onWindowClosed = { closes += 1 }
+        let center = NotificationCenter.default
+        func leave() { center.post(name: NSApplication.didResignActiveNotification, object: NSApp) }
+        func returnToApp() { center.post(name: NSApplication.didBecomeActiveNotification, object: NSApp) }
+        translation.isPinned = true
+        leave()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        guard panel.isVisible, closes == 0 else { return ["Pinned translation dismissed on app switch"] }
+        returnToApp()
+        translation.isPinned = false
+        leave()
+        returnToApp()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        guard panel.isVisible, closes == 0 else { return ["Reactivated translation dismissed"] }
+        translation.scheduleStreamingRelayout()
+        leave()
+        let deadline = Date().addingTimeInterval(1)
+        while closes == 0 && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        return closes == 1 && !panel.isVisible && translation.window == nil
+            ? [] : ["Translation needs a second click to close after losing app focus"]
     }
 
     /// 只给离屏测试进程发送应用通知。失去键盘焦点与离开应用要分开测试。

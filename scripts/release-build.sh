@@ -130,6 +130,8 @@ release_flags() {
         RELEASE_SWIFT_FLAGS+=(-Xllvm -enable-global-merge-func)
     fi
     if [ "$arch" = "x86_64" ]; then
+        # Intel 链接器默认仍写入三枚绝对指针。macOS 14+ 和 Apple 芯片包一样可以使用紧凑的相对方法表。
+        RELEASE_LINK_FLAGS+=(-Xlinker -objc_relative_method_lists)
         # x86_64 默认不开启 Machine Outliner，直接开启会因大量小函数回退到 DWARF .eh_frame 抵消收益；
         # 设 20 字节门槛并配合叶子候选与二次扫描，仅在无法生成 Compact Unwind 时才写 .eh_frame。
         RELEASE_SWIFT_FLAGS+=(
@@ -156,7 +158,8 @@ release_flags() {
     if [ "$arch" = "x86_64" ] && [[ "$help" == *"-enable-objc-msgsend-selector-stubs"* ]]; then
         RELEASE_SWIFT_FLAGS+=(-Xfrontend -enable-objc-msgsend-selector-stubs)
     fi
-    if [ "$arch" != "x86_64" ] && [[ "$help" == *"-enable-objc-msgsend-class-selector-stubs"* ]]; then
+    # 两种架构都让相同的类方法共用消息桩。
+    if [[ "$help" == *"-enable-objc-msgsend-class-selector-stubs"* ]]; then
         RELEASE_SWIFT_FLAGS+=(-Xfrontend -enable-objc-msgsend-class-selector-stubs)
     fi
     # 允许链接器 -dead_strip 一并剔除已死代码类型的协议一致性记录（纯链接期裁剪，不改变运行时 ABI）。

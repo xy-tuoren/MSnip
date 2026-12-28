@@ -212,7 +212,7 @@ public enum ClipboardImagePromise {
             } else if type == .string {
                 probe?.markStringRequested()
                 if let png = b.obtainPNGData(), let url = fileBox.materializeURL(pngData: png) {
-                    item.setString(url.path, forType: .string)
+                    item.setString(ClipboardFileBox.terminalPathString(for: url), forType: .string)
                 }
             }
         }
@@ -240,12 +240,35 @@ public enum ClipboardProjectionMode: Equatable, Sendable {
     case terminalImageAndPath
 }
 
-/// 线程安全惰性临时 PNG 路径盒（仅当终端或访达实际请求路径/文件时才落盘一次，并自动清理 2 小时前的旧临时文件）
+/// 线程安全惰性临时 PNG 路径盒（仅当终端或访达实际请求路径/文件时才落盘一次，复用文件名模板并自动清理 2 小时前的旧临时文件）
 public final class ClipboardFileBox: @unchecked Sendable {
+    private static let shellUnsafeChars = CharacterSet(charactersIn: " \t\n\r'\"\\$`!#&*()|;<>?[]{}")
+
     private let lock = NSLock()
+    private let filenameTemplate: String
+    private let pixelWidth: Int?
+    private let pixelHeight: Int?
+    private let createdAt: Date
     private var cachedURL: URL?
 
-    public init() {}
+    public init(
+        filenameTemplate: String = SaveFilenameTemplate.defaultTemplate,
+        pixelWidth: Int? = nil,
+        pixelHeight: Int? = nil,
+        createdAt: Date = Date()
+    ) {
+        self.filenameTemplate = filenameTemplate
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+        self.createdAt = createdAt
+    }
+
+    /// 供终端粘贴纯文本路径使用：路径无空格及 shell 元字符时原样返回，否则用 POSIX 单引号包裹避免参数被拆断。
+    public static func terminalPathString(for url: URL) -> String {
+        let path = url.path
+        guard path.rangeOfCharacter(from: shellUnsafeChars) != nil else { return path }
+        return "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
 
     public func materializeURL(cgImage: CGImage, scaleFactor: CGFloat) -> URL? {
         lock.lock()
@@ -268,7 +291,11 @@ public final class ClipboardFileBox: @unchecked Sendable {
         // fileURL 和 string 可能同时请求同一张图。每个盒子只生成一个临时文件。
         lock.lock(); defer { lock.unlock() }
         if let existing = cachedURL, FileManager.default.fileExists(atPath: existing.path) { return existing }
-        cachedURL = TemporaryMedia.writePNG(pngData, in: root)
+        cachedURL = TemporaryMedia.writePNG(
+            pngData, filenameTemplate: filenameTemplate,
+            pixelWidth: pixelWidth, pixelHeight: pixelHeight,
+            date: createdAt, in: root
+        )
         return cachedURL
     }
 }
@@ -326,7 +353,7 @@ public enum ClipboardTerminalAdapter {
     }
 
     private static func normalized(_ bundleID: String?) -> String? {
-        guard let raw = bundleID?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+        guard let raw = bundleID?.trimmed, !raw.isEmpty else {
             return nil
         }
         return raw.lowercased()

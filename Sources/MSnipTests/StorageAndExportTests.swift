@@ -55,6 +55,23 @@ func testTemporaryMediaRetention() {
         check(!exists(published) && exists(shared), "剪贴板实际生成的文件名必须符合清理规则")
         TemporaryMedia.drag.prune(in: root, now: later)
         check(!exists(shared), "分享实际生成的文件名必须符合清理规则")
+
+        // 自定义文件名模板（含宽高、中文、重名防覆盖与 2 小时自动清理，保留同目录下非 PNG 文件）
+        let fixedDate = Date(timeIntervalSince1970: 1_766_547_038.855)
+        let customA = TemporaryMedia.writePNG(
+            png, filenameTemplate: "截屏_{w}x{h}_{yyyy}", pixelWidth: 640, pixelHeight: 360, date: fixedDate, in: root
+        )
+        let customB = TemporaryMedia.writePNG(
+            png, filenameTemplate: "截屏_{w}x{h}_{yyyy}", pixelWidth: 640, pixelHeight: 360, date: fixedDate, in: root
+        )
+        let keepTxt = try file(.clipboard, "keep.txt", 90000)
+        check(customA?.lastPathComponent.hasPrefix("截屏_640x360_") == true && customA?.pathExtension == "png",
+              "剪贴板临时 PNG 应复用自定义文件名模板与图片尺寸，实际: \(customA?.lastPathComponent ?? "nil")")
+        check(customB != nil && customB != customA && customB?.lastPathComponent.hasSuffix("-2.png") == true,
+              "同毫秒或同模板连贴不应覆盖前一份临时文件，实际: \(customB?.lastPathComponent ?? "nil")")
+        TemporaryMedia.clipboard.prune(in: root, now: later)
+        check(customA.map { !exists($0) } == true && customB.map { !exists($0) } == true && exists(keepTxt),
+              "自定义命名的剪贴板临时 PNG 到期后应正常清理，同时保留非 PNG 文件")
         let external = try file(.drag, "MSnip-1700000000007.mp4", 90000)
         let redirected = root.appendingPathComponent("redirected", isDirectory: true)
         try fm.createDirectory(at: redirected, withIntermediateDirectories: false)

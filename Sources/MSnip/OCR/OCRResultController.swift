@@ -10,7 +10,6 @@ final class OCRFloatingWindow: NSPanel {
     var onPasteBack: (() -> Void)?
     var onFontZoom: ((Int) -> Void)?
     var onStep: ((Int) -> Void)?
-    var onCommandC: (() -> Void)?
     var closeOnSpace = false
 
     override var canBecomeKey: Bool { true }
@@ -50,7 +49,6 @@ final class OCRFloatingWindow: NSPanel {
         }
         let ch = event.charactersIgnoringModifiers?.lowercased() ?? ""
         if flags == .command {
-            if ch == "c", let onCommandC { onCommandC(); return true }
             if ch == "w", closeOnSpace { onEscape?(); return true }
         }
         if flags == .command || flags == [.command, .shift] {
@@ -215,7 +213,7 @@ final class OCRResultController: NSObject, NSWindowDelegate, NSTextViewDelegate,
         win.orderFrontRegardless()
         win.makeKeyAndOrderFront(nil)
         ResultWindowChrome.alignTrafficLights(in: win, barHeight: 38)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+        DispatchQueue.mainAfter(0.15) { [weak self] in
             self?.isSuppressingAutoClose = false
         }
 
@@ -354,7 +352,7 @@ final class OCRResultController: NSObject, NSWindowDelegate, NSTextViewDelegate,
             finishUserCopy(message: L("✓ 已复制选中译文（%@ 字）", sub.count))
             return true
         }
-        let fullTrans = transTextView.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fullTrans = transTextView.string.trimmed
         let isPlaceholder = fullTrans.isEmpty || fullTrans == L("正在翻译…") || fullTrans == L("等待文字识别后立即翻译…") || fullTrans == L("等待识别原文…")
         guard !isPlaceholder else { return false }
         ClipboardAndSave.copyText(fullTrans)

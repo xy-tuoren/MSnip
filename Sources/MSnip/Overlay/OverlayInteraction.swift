@@ -90,6 +90,14 @@ extension OverlayView {
             invalidateMagnifierMove(from: prevPt, to: p)
             return
         }
+        if polyline.isActive {
+            hoveredObjectIndex = nil
+            hoveredAnnotationHandle = nil
+            previewPolyline(at: p, shift: NSEvent.modifierFlags.contains(.shift))
+            applyCursor(.crosshair)
+            invalidateMagnifierMove(from: prevPt, to: p)
+            return
+        }
         if let sel = selection {
             let cmdHeld = NSEvent.modifierFlags.contains(.command)
             if !isRecordingMode, let selIdx = selectedObjectIndex, doc.objects.indices.contains(selIdx),
@@ -132,24 +140,7 @@ extension OverlayView {
         updateAutoSnap(at: p, previousPoint: prevPt)
     }
 
-    /// 统一记录覆盖层及其子视图内的左键拖拽结束时刻（窗口与画布共用，同一事件多次调用幂等）。
-    func noteLeftMouseEvent(_ event: NSEvent) {
-        switch event.type {
-        case .leftMouseDown:
-            didDragLeftMouse = false
-        case .leftMouseDragged:
-            didDragLeftMouse = true
-        case .leftMouseUp:
-            lastDragEnd = didDragLeftMouse
-                ? (event.timestamp > 0 ? event.timestamp : ProcessInfo.processInfo.systemUptime)
-                : nil
-        default:
-            break
-        }
-    }
-
     override func mouseDown(with event: NSEvent) {
-        noteLeftMouseEvent(event)
         autoSnap.clickSequence &+= 1
         if let win = window, !win.isKeyWindow { NSApp.activate(ignoringOtherApps: true); win.makeKeyAndOrderFront(nil) }
         window?.makeFirstResponder(self)
@@ -175,13 +166,14 @@ extension OverlayView {
         if eyedropperActive || (selection != nil && event.modifierFlags.contains(.option)) {
             doubleClickCopyGuard.reset()
             if let sample = samplePixelAtCursor() {
-                customPickedColor = sample.color
                 eyedropperActive = false
-                if let selIdx = selectedObjectIndex {
-                    doc.modifyWithHistory(at: selIdx) { $0.style.color = sample.color }
-                }
-                needsDisplay = true
+                applyStyleAction(.selectColor(sample.color))
             }
+            return
+        }
+
+        if polyline.isActive {
+            clickPolyline(at: p, event: event)
             return
         }
 
@@ -312,7 +304,6 @@ extension OverlayView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        noteLeftMouseEvent(event)
         guard let op = dragOp else { return }
         let prevPt = lastMousePoint ?? convert(event.locationInWindow, from: nil)
         let p = convert(event.locationInWindow, from: nil)
@@ -359,41 +350,18 @@ extension OverlayView {
             let clampedP = selection.map {
                 CGPoint(x: min(max(p.x, $0.minX), $0.maxX), y: min(max(p.y, $0.minY), $0.maxY))
             } ?? p
-            if tool == .pen, var existing = draftAnnotation, case .pen(var pts) = existing.payload {
-                if let last = pts.last, hypot(clampedP.x - last.x, clampedP.y - last.y) >= 2.0 {
-                    pts.append(clampedP)
-                    existing.payload = .pen(points: pts)
-                    draftAnnotation = existing
-                }
-            } else if tool == .highlighter, var existing = draftAnnotation, case .highlighter(var pts) = existing.payload {
-                if shift {
-                    existing.payload = .highlighter(points: [start, Geometry.angleSnappedEnd(from: start, to: clampedP)])
-                    draftAnnotation = existing
-                } else if let last = pts.last, hypot(clampedP.x - last.x, clampedP.y - last.y) >= 2.0 {
-                    pts.append(clampedP)
-                    existing.payload = .highlighter(points: pts)
-                    draftAnnotation = existing
-                }
-            } else {
-                draftAnnotation = makeDraft(tool: tool, from: start, to: clampedP, shift: shift)
-            }
+            draftAnnotation = draftAnnotation?.extendingStroke(from: start, to: clampedP, shift: shift)
+                ?? makeDraft(tool: tool, from: start, to: clampedP, shift: shift)
             invalidateMagnifierMove(from: prevPt, to: p)
 
         case .erasing(let lastPt, let erased):
             continueEraserDrag(from: lastPt, to: p, erased: erased)
 
         case .movingAnnotation(let index, let startPoint, let initial, let moved):
-            let rawDx = p.x - startPoint.x, rawDy = p.y - startPoint.y
-            let activeMove = moved || hypot(rawDx, rawDy) >= 2.5
-            guard activeMove else { return }
-            let lockedDx: CGFloat = (shift && abs(rawDy) > abs(rawDx)) ? 0 : rawDx
-            let lockedDy: CGFloat = (shift && abs(rawDx) >= abs(rawDy)) ? 0 : rawDy
-            let clamped = selection.map { initial.clampedTranslationDelta(dx: lockedDx, dy: lockedDy, within: $0) }
-                ?? CGPoint(x: lockedDx, y: lockedDy)
+            guard moved || hypot(p.x - startPoint.x, p.y - startPoint.y) >= 2.5 else { return }
             let isSpot: Bool = { if case .spotlight = initial.payload { return true } else { return false } }()
             let oldB = doc.objects[index].bounds.insetBy(dx: -20, dy: -20)
-            var nextObj = initial
-            nextObj.translate(dx: clamped.x, dy: clamped.y)
+            let nextObj = initial.moved(from: startPoint, to: p, shift: shift, within: selection)
             doc.updateWithoutHistory(at: index) { $0 = nextObj }
             dragOp = .movingAnnotation(index: index, startPoint: startPoint, initial: initial, moved: true)
             if isSpot, let sel = selection {
@@ -430,7 +398,6 @@ extension OverlayView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        noteLeftMouseEvent(event)
         guard let op = dragOp else { return }
         dragOp = nil
 
@@ -486,6 +453,7 @@ extension OverlayView {
                 beginTextEditing(at: boxOrigin, tail: tail)
                 return
             }
+            if beginPolylineIfNeeded(tool: tool, start: start) { return }
             if let draft = draftAnnotation, !draft.isTrivial {
                 doubleClickCopyGuard.reset()
                 doc.append(draft)
@@ -571,15 +539,11 @@ extension OverlayView {
         let initialText: String
         let origin: CGPoint
         let resolvedTail: CGPoint?
-        if let idx = existingIndex, case .text(let o, let s, _, let existingTail) = doc.objects[idx].payload {
+        if let idx = existingIndex, doc.objects.indices.contains(idx), case .text(let o, let s, _, let existingTail) = doc.objects[idx].payload {
             origin = o
             initialText = s
             resolvedTail = existingTail
-            let existingStyle = doc.objects[idx].style
-            style.fontSize = existingStyle.fontSize
-            style.color = existingStyle.color
-            style.textCapsule = existingStyle.textCapsule
-            toolbar.textCapsule = style.textCapsule
+            selectedObjectIndex = idx
         } else {
             origin = point
             initialText = ""
@@ -630,7 +594,7 @@ extension OverlayView {
 
     func commitTextEditing() {
         guard let field = textField, let origin = editingTextOrigin else { return }
-        let content = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let content = field.stringValue
         let existing = editingExistingIndex
         let tail = editingTextTail
         field.removeFromSuperview()
@@ -641,33 +605,7 @@ extension OverlayView {
         editingExistingIndex = nil
         window?.makeFirstResponder(self)
 
-        if !content.isEmpty {
-            let measured = AnnotationRenderer.measureText(
-                content,
-                fontSize: style.fontSize,
-                capsule: style.textCapsule
-            )
-            if let idx = existing {
-                doc.modifyWithHistory(at: idx) { obj in
-                    obj.style.color = style.color
-                    obj.style.fontSize = style.fontSize
-                    obj.style.textCapsule = style.textCapsule
-                    obj.payload = .text(origin: origin, content: content, measuredSize: measured, tail: tail)
-                }
-                selectedObjectIndex = idx
-            } else {
-                let item = Annotation(
-                    payload: .text(origin: origin, content: content, measuredSize: measured, tail: tail),
-                    style: style
-                )
-                doc.append(item)
-                selectedObjectIndex = doc.objects.count - 1
-            }
-        } else if let idx = existing {
-            doc.remove(at: idx)
-            selectedObjectIndex = nil
-        }
-        updateToolbarLayout()
+        selectedObjectIndex = doc.commitText(content, at: origin, tail: tail, style: style, replacing: existing)
         syncShortcutTipsView()
         needsDisplay = true
     }
@@ -680,12 +618,7 @@ extension OverlayView {
         editingTextTail = nil
         editingTextOuterBox = .zero
         editingExistingIndex = nil
-        if let idx = existing, doc.objects.indices.contains(idx) {
-            let st = doc.objects[idx].style
-            style.fontSize = st.fontSize; style.color = st.color; style.textCapsule = st.textCapsule
-            toolbar.textCapsule = st.textCapsule; subbar.textCapsule = st.textCapsule
-            updateToolbarLayout()
-        }
+        selectedObjectIndex = existing
         window?.makeFirstResponder(self)
         syncShortcutTipsView()
         needsDisplay = true

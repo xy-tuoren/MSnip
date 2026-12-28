@@ -322,9 +322,10 @@ extension TextTranslateWindowController {
         let isDenseParallel = resultCards.count >= 4
         let topH: CGFloat = 32, rowH: CGFloat = 22, botH: CGFloat = 34, cardGap: CGFloat = isDenseParallel ? 5 : 7
         let axH: CGFloat = needsAccessibilityBanner ? (28 + 7) : 0
-        let chromeH = topH + 1 + rowH + 7 + axH + botH
-
         let contentW = root.bounds.width - pad * 2
+        let offerCard = resultCards.count == 1 && selectionControl?.isOffering == true ? resultCards.first : nil
+        let selectionH = selectionControl?.layoutBanner(width: contentW, pad: pad, footer: botH, inside: offerCard) ?? 0
+        let chromeH = topH + 1 + rowH + 7 + axH + botH + selectionH
         let srcTextH = TextCardMetrics.measureTextViewHeight(
             sourceTextView,
             forCardWidth: contentW,
@@ -334,6 +335,9 @@ extension TextTranslateWindowController {
         let dictTextH: CGFloat? = (!dictionaryCard.isHidden && currentDictEntry != nil)
             ? dictionaryCard.measuredTextHeight(forCardWidth: contentW)
             : nil
+        // 提示展开时，手动缩到最小的置顶小窗也要为原文、词典和译文各留出一行。
+        let minimum: CGFloat = selectionH > 0 ? chromeH + (dictTextH == nil ? 140 : 214) : 230
+        if win.minSize.height != minimum { win.minSize.height = minimum }
         let resTextHeights = resultCards.map { $0.measuredTextHeight(forCardWidth: contentW) }
         let collapsedIndices = resultCards.enumerated().compactMap { $0.element.isCollapsed ? $0.offset : nil }
 
@@ -350,21 +354,22 @@ extension TextTranslateWindowController {
             collapsedResultIndices: collapsedIndices,
             cardHeaderHeight: 24,
             cardGap: cardGap,
-            minWindowHeight: 240,
+            minWindowHeight: max(240, minimum),
             maxWindowHeight: maxWinH
         )
 
         // 自动弹性高度：保持窗口顶边锚定不动，向下平滑延展；下拉弹窗展开期间暂缓改变父窗尺寸，防止 AppKit 子弹窗随父窗原点偏移错位
         let popoverBlockingResize = MSnipOptionPopover.shared.isActive || LanguagePickerPopover.shared.isShown
-        if autoAdjustHeight && !userManuallyResized && abs(win.frame.height - plan.windowHeight) >= 6 {
+        let nextHeight = autoAdjustHeight && !userManuallyResized ? plan.windowHeight : minimum
+        if win.frame.height < minimum || (autoAdjustHeight && !userManuallyResized && abs(win.frame.height - nextHeight) >= 6) {
             if popoverBlockingResize {
                 pendingAutoHeightAfterPopover = true
             } else {
                 pendingAutoHeightAfterPopover = false
                 var nextFrame = win.frame
                 let topEdge = nextFrame.maxY
-                nextFrame.size.height = plan.windowHeight
-                nextFrame.origin.y = topEdge - plan.windowHeight
+                nextFrame.size.height = nextHeight
+                nextFrame.origin.y = topEdge - nextHeight
                 if let vf = screen?.visibleFrame {
                     if nextFrame.minY < vf.minY + 12 { nextFrame.origin.y = vf.minY + 12 }
                     if nextFrame.maxY > vf.maxY - 12 { nextFrame.origin.y = vf.maxY - 12 - nextFrame.height }
@@ -438,7 +443,7 @@ extension TextTranslateWindowController {
         }
 
         // 4) 按当前窗口实际高度分配原文卡 / 词典卡 / 译文卡区
-        let bodyBottomY = botH
+        let bodyBottomY = botH + selectionH
         let totalBodyH = max(140, availTopY - bodyBottomY)
         let showDict = (!dictionaryCard.isHidden && currentDictEntry != nil)
         let gapCount = 1 + (showDict ? 1 : 0)
@@ -499,11 +504,13 @@ extension TextTranslateWindowController {
         //    整片译文区只保留右侧这一条外层主滚动条（落在右侧留白里，不压住卡片右上角按钮）
         let scrollerGutter = pad
         resultsScrollView.scrollerInsets = NSEdgeInsets(top: 2, left: 0, bottom: 2, right: 1)
-        resultsScrollView.frame = NSRect(x: pad, y: bodyBottomY, width: finalContentW + scrollerGutter, height: resAreaH)
+        let inset = offerCard == nil ? 0 : selectionH
+        resultsScrollView.frame = NSRect(x: pad, y: bodyBottomY - inset, width: finalContentW + scrollerGutter, height: resAreaH + inset)
         if resultCards.count == 1, let single = resultCards.first {
             resultsScrollView.hasVerticalScroller = false
-            resultsDocView.frame = NSRect(x: 0, y: 0, width: finalContentW + scrollerGutter, height: resAreaH)
-            single.frame = NSRect(x: 0, y: 0, width: finalContentW, height: resAreaH)
+            resultsDocView.frame = NSRect(x: 0, y: 0, width: finalContentW + scrollerGutter, height: resAreaH + inset)
+            single.frame = NSRect(x: 0, y: 0, width: finalContentW, height: resAreaH + inset)
+            single.selectionInset = inset
             single.layoutCard()
             resultsScrollView.reflectScrolledClipView(resultsScrollView.contentView)
         } else {
@@ -550,8 +557,10 @@ extension TextTranslateWindowController {
             pasteBackBtn.frame = NSRect(x: copyBtn.frame.minX - pbSz.width - ResultControlSpacing.actions, y: botBtnY, width: pbSz.width, height: 24)
             leftEdgeX = pasteBackBtn.frame.minX - 8
         }
-        hintLabel.sizeToFit()
-        ResultWindowChrome.placeCenteredNonFlipped(hintLabel, x: pad, width: max(0, leftEdgeX - pad - 2), centerY: botH * 0.5)
+        hintLabel.isHidden = selectionControl?.layoutFooter(
+            pad: pad, footer: botH, available: leftEdgeX - pad, showingFeedback: copyFeedbackWork != nil
+        ) ?? false
+        ResultWindowChrome.placeCenteredNonFlipped(hintLabel, x: pad, width: leftEdgeX - pad - 2, centerY: botH * 0.5)
     }
 
     func applyWindowTheme(dark: Bool) {
@@ -561,6 +570,7 @@ extension TextTranslateWindowController {
         ResultWindowChrome.styleCardLayer(languageGroup, dark: dark, radius: 8)
         ResultWindowChrome.styleCardLayer(engineGroup, dark: dark, radius: 8)
         axBanner.layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.activeSoftFill, dark: dark)
+        selectionControl?.applyTheme(dark: dark)
         ResultWindowChrome.styleCardLayer(sourceCard, dark: dark)
         dictionaryCard.applyTheme(dark: dark)
         for card in resultCards { card.applyTheme(dark: dark) }

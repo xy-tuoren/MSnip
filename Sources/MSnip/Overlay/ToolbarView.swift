@@ -10,8 +10,9 @@ final class ToolbarView: NSView, SurfaceRefreshable {
         case toggleTextCapsule
         case selectArrowStyle(ArrowStyle)
         case toggleDashed
+        case togglePolyline
         case selectShapeStyle(ShapeStyle)
-        case selectColor(Int)
+        case selectColor(RGBAColor)
         case toggleEyedropper
         case selectStroke(CGFloat)
         case undo
@@ -42,7 +43,7 @@ final class ToolbarView: NSView, SurfaceRefreshable {
     enum ItemVisual {
         case divider
         case icon(symbol: String, active: Bool, tint: NSColor, hoverTint: NSColor?)
-        case groupedTool(symbol: String, hasChevron: Bool, active: Bool)
+        case groupedTool(symbol: String, hasOptions: Bool, active: Bool)
         case saveChevron
         case primaryConfirm(label: String, symW: CGFloat, textW: CGFloat)
         case recordingFormat(label: String, active: Bool)
@@ -62,25 +63,15 @@ final class ToolbarView: NSView, SurfaceRefreshable {
 
     var activeTool: ToolKind? {
         didSet {
-            if let t = activeTool { rememberGroupChoice(t) }
+            if let t = activeTool { tools.remember(t) }
             if oldValue != activeTool { markItemsDirty() }
         }
     }
-    var lastShapeTool: ToolKind = .rect
-    var lastBrushTool: ToolKind = .pen
-    var lastRedactTool: ToolKind = .mosaic
-
-    var textCapsule: Bool = false { didSet { if oldValue != textCapsule { markItemsDirty() } } }
+    var tools = AnnotationToolChoices() { didSet { if oldValue != tools { markItemsDirty() } } }
     var inPlaceTranslateActive: Bool = false { didSet { if oldValue != inPlaceTranslateActive { markItemsDirty() } } }
     var ocrPresentation: OCRDefaultPresentation = .silentCopy { didSet { if oldValue != ocrPresentation { markItemsDirty() } } }
     var translateAutoOpenDualPane: Bool = false { didSet { if oldValue != translateAutoOpenDualPane { markItemsDirty() } } }
     var nextStepNumber: Int = 1 { didSet { if oldValue != nextStepNumber { markItemsDirty() } } }
-    var colorIndex: Int = 0 { didSet { if oldValue != colorIndex { markItemsDirty() } } }
-    var customColor: RGBAColor? { didSet { if oldValue != customColor { markItemsDirty() } } }
-    var eyedropperActive: Bool = false { didSet { if oldValue != eyedropperActive { markItemsDirty() } } }
-    var lineWidth: CGFloat = 3.0 { didSet { if oldValue != lineWidth { markItemsDirty() } } }
-    var cornerRadiusPt: CGFloat = 0 { didSet { if oldValue != cornerRadiusPt { markItemsDirty() } } }
-    var backdropStyle: BackdropStyle = .none { didSet { if oldValue != backdropStyle { markItemsDirty() } } }
     var canUndo: Bool = false { didSet { if oldValue != canUndo { markItemsDirty() } } }
     var canRedo: Bool = false { didSet { if oldValue != canRedo { markItemsDirty() } } }
     /// 最左端撤销 / 重做（含分隔线）当前占的宽度；收起时为 0。放置方据此让其余按钮在它们出现或收起时保持原位
@@ -140,15 +131,6 @@ final class ToolbarView: NSView, SurfaceRefreshable {
     required convenience init?(coder: NSCoder) { fatalError() }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    private func rememberGroupChoice(_ tool: ToolKind) {
-        switch tool {
-        case .rect, .ellipse, .spotlight: lastShapeTool = tool
-        case .pen, .highlighter, .line: lastBrushTool = tool
-        case .mosaic, .gaussianBlur: lastRedactTool = tool
-        default: break
-        }
-    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -331,11 +313,23 @@ final class ToolbarView: NSView, SurfaceRefreshable {
         case .icon(let symbol, let active, let tint, let hoverTint):
             drawButtonBg(ctx: ctx, rect: r, active: active, hovered: hov && item.enabled)
             drawToolbarIcon(symbol, in: r, alpha: item.enabled ? 0.96 : 0.30, tint: hov && item.enabled ? (hoverTint ?? tint) : tint)
-        case .groupedTool(let symbol, let hasChevron, let active):
+        case .groupedTool(let symbol, let hasOptions, let active):
             drawButtonBg(ctx: ctx, rect: r, active: active, hovered: hov)
-            let iconRect = hasChevron ? CGRect(x: r.minX + 4, y: r.minY, width: 19, height: r.height) : r
+            let iconRect = hasOptions ? r.offsetBy(dx: -0.5, dy: 0) : r
             drawToolbarIcon(symbol, in: iconRect, alpha: 0.96, tint: active ? accentBlue : inkDark)
-            if hasChevron { drawSmallChevron(ctx: ctx, x: r.maxX - 8.0, centerY: r.midY + 0.5, active: active) }
+            // 工具的二级选项与主图标共用热区。保存菜单是独立按钮，仍用朝下的箭头。
+            if hasOptions {
+                let x = r.maxX - 4, y = r.midY + 8
+                let color = active ? accentBlue : MSnipUITheme.inkSecondary
+                ctx.saveGState()
+                ctx.setFillColor(color.withAlphaComponent(active || hov ? 0.9 : 0.58).cgColor)
+                ctx.move(to: CGPoint(x: x - 3.8, y: y))
+                ctx.addLine(to: CGPoint(x: x, y: y - 3.8))
+                ctx.addLine(to: CGPoint(x: x, y: y))
+                ctx.closePath()
+                ctx.fillPath()
+                ctx.restoreGState()
+            }
         case .saveChevron:
             drawButtonBg(ctx: ctx, rect: r, active: false, hovered: hov)
             drawSmallChevron(ctx: ctx, x: r.midX - 1.0, centerY: r.midY + 0.5, active: hov)
@@ -415,28 +409,19 @@ extension ToolbarView {
         GeekTheme.drawSymbol(name, pointSize: pointSize, weight: .medium, in: rect, alpha: alpha, tint: tint)
     }
 
-    /// 截图主工具栏居中字号图标渲染（14pt 基准 + 按符号墨迹密度微调字号与字重，让整排图标视觉大小与清晰度齐平）
+    /// 主栏、二级栏和长截图共用一套线框。二维码气泡等微型图标仍使用系统字形。
     @inline(never) static func drawToolbarIcon(_ name: String, in rect: CGRect, baseSize: CGFloat = 14.0, alpha: CGFloat = 0.96, tint: NSColor = ToolbarView.inkDark) {
-        let (delta, weight): (CGFloat, NSFont.Weight) = {
-            switch name {
-            case "pencil":
-                return (1.0, .semibold)
-            case "arrow.up.right":
-                return (0.0, .semibold)
-            case "character":
-                return (0.5, .semibold)
-            case "xmark":
-                return (-0.5, .semibold)
-            case "text.viewfinder", "function", "character.bubble":
-                return (1.0, .medium)
-            case "checkerboard.rectangle", "drop.circle", "eraser", "pin", "square.and.arrow.down", "cursorarrow.click.2", "camera.viewfinder":
-                return (0.5, .medium)
-            default:
-                if name.hasSuffix(".circle") { return (1.0, .medium) }
-                return (0.0, .medium)
-            }
-        }()
-        GeekTheme.drawSymbol(name, pointSize: baseSize + delta, weight: weight, in: rect, alpha: alpha, tint: tint)
+        if baseSize >= 13, let ctx = NSGraphicsContext.current?.cgContext,
+           CaptureToolbarGlyph(ctx: ctx).draw(name, in: rect, side: baseSize + 2, tint: tint, alpha: alpha) { return }
+        let extra: CGFloat
+        switch name {
+        case "camera.viewfinder": extra = 1.5
+        case "cursorarrow.click.2": extra = 1
+        case "xmark": extra = -0.5
+        default: extra = name.hasSuffix(".circle") ? 1.5 : 0
+        }
+        GeekTheme.drawSymbol(name, pointSize: baseSize + extra, weight: name == "xmark" ? .semibold : .medium,
+                             in: rect, alpha: alpha, tint: tint)
     }
 
     static func drawEyedropperItem(
@@ -549,27 +534,27 @@ extension ToolbarView {
     }
 
     static func drawArrowStyleGlyph(_ kind: ArrowStyle, in rect: CGRect, tint: NSColor, ctx: CGContext) {
-        let a = CGPoint(x: rect.midX - 5.2, y: rect.midY + 5.0)
-        let b = CGPoint(x: rect.midX + 5.2, y: rect.midY - 5.0)
+        // 开放箭头的圆头描边会在两端各多占半个线宽。
+        let d: CGFloat = kind == .openV ? 5.7 : 6.4
+        let a = CGPoint(x: rect.midX - d, y: rect.midY + d)
+        let b = CGPoint(x: rect.midX + d, y: rect.midY - d)
         ctx.saveGState()
         ctx.setStrokeColor(tint.cgColor); ctx.setFillColor(tint.cgColor)
         ctx.setLineCap(.round); ctx.setLineJoin(.round)
         switch kind {
         case .tapered:
-            let ta = CGPoint(x: rect.midX - 5.6, y: rect.midY + 5.4)
-            let tb = CGPoint(x: rect.midX + 5.6, y: rect.midY - 5.4)
-            let dx = tb.x - ta.x, dy = tb.y - ta.y, len = max(1, hypot(dx, dy))
+            let dx = b.x - a.x, dy = b.y - a.y, len = max(1, hypot(dx, dy))
             let ux = dx / len, uy = dy / len, px = -uy, py = ux
-            let wingBase = CGPoint(x: tb.x - ux * 6.0, y: tb.y - uy * 6.0)
-            let neck = CGPoint(x: tb.x - ux * 4.3, y: tb.y - uy * 4.3)
+            let wingBase = CGPoint(x: b.x - ux * 6.0, y: b.y - uy * 6.0)
+            let neck = CGPoint(x: b.x - ux * 4.3, y: b.y - uy * 4.3)
             ctx.beginPath()
-            ctx.move(to: CGPoint(x: ta.x + px * 0.35, y: ta.y + py * 0.35))
+            ctx.move(to: CGPoint(x: a.x + px * 0.35, y: a.y + py * 0.35))
             ctx.addLine(to: CGPoint(x: neck.x + px * 1.35, y: neck.y + py * 1.35))
             ctx.addLine(to: CGPoint(x: wingBase.x + px * 3.1, y: wingBase.y + py * 3.1))
-            ctx.addLine(to: tb)
+            ctx.addLine(to: b)
             ctx.addLine(to: CGPoint(x: wingBase.x - px * 3.1, y: wingBase.y - py * 3.1))
             ctx.addLine(to: CGPoint(x: neck.x - px * 1.35, y: neck.y - py * 1.35))
-            ctx.addLine(to: CGPoint(x: ta.x - px * 0.35, y: ta.y - py * 0.35))
+            ctx.addLine(to: CGPoint(x: a.x - px * 0.35, y: a.y - py * 0.35))
             ctx.closePath(); ctx.fillPath()
         case .classic:
             ctx.setLineWidth(1.55)
@@ -605,8 +590,8 @@ extension ToolbarView {
 
     static func drawShapeStyleGlyph(_ kind: ShapeStyle, isEllipse: Bool, in rect: CGRect, tint: NSColor, ctx: CGContext) {
         let box = isEllipse
-            ? CGRect(x: rect.midX - 5.2, y: rect.midY - 5.2, width: 10.4, height: 10.4)
-            : CGRect(x: rect.midX - 5.8, y: rect.midY - 4.4, width: 11.6, height: 8.8)
+            ? CGRect(x: rect.midX - 6.25, y: rect.midY - 6.25, width: 12.5, height: 12.5)
+            : CGRect(x: rect.midX - 6.5, y: rect.midY - 5, width: 13, height: 10)
         let path = isEllipse
             ? CGPath(ellipseIn: box, transform: nil)
             : CGPath(roundedRect: box, cornerWidth: 2.0, cornerHeight: 2.0, transform: nil)

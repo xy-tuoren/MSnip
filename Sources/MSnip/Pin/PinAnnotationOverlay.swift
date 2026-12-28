@@ -14,17 +14,16 @@ final class PinAnnotationCanvasView: NSView, NSTextFieldDelegate {
     var onDocStateChanged: (() -> Void)?
 
     var doc = AnnotationDocument()
-    var activeTool: ToolKind? = .rect {
+    var polyline = PolylineDraft()
+    let annotationSettings: AnnotationSettings
+    var activeTool: ToolKind? {
         didSet {
             if activeTool != nil, activeTool != oldValue { selectedIndex = nil }
             needsDisplay = true
             if dragState == nil, let p = lastHoverPoint { updateHoverCursor(at: p) }
         }
     }
-    var style = AnnotationStyle()
-    var colorIndex: Int = 0 {
-        didSet { style.color = RGBAColor.presets[min(max(0, colorIndex), RGBAColor.presets.count - 1)] }
-    }
+    var style: AnnotationStyle
 
     private enum CanvasDrag {
         case drawing(tool: ToolKind, start: CGPoint)
@@ -38,18 +37,20 @@ final class PinAnnotationCanvasView: NSView, NSTextFieldDelegate {
     private var appliedCursorKind: OverlayCursorKind?
     private var hoveredIndex: Int? { didSet { if oldValue != hoveredIndex { needsDisplay = true } } }
     private var hoveredHandle: AnnotationHandle? { didSet { if oldValue != hoveredHandle { needsDisplay = true } } }
-    var draft: Annotation? { didSet { needsDisplay = true } }
+    var draftAnnotation: Annotation? { didSet { needsDisplay = true } }
     var selectedIndex: Int? {
         didSet {
             hoveredHandle = nil
             if selectedIndex != nil { syncStyleFromSelectedObject() }
+            else if oldValue != nil && textField == nil { style = annotationSettings.value.style }
             needsDisplay = true
             if oldValue != selectedIndex { onDocStateChanged?() }
             if dragState == nil, let p = lastHoverPoint { updateHoverCursor(at: p) }
         }
     }
     var activeStyleTool: ToolKind? {
-        selectedIndex.flatMap { doc.objects.indices.contains($0) ? doc.objects[$0].sourceTool : nil } ?? activeTool
+        if textField != nil { return .text }
+        return selectedIndex.flatMap { doc.objects.indices.contains($0) ? doc.objects[$0].sourceTool : nil } ?? activeTool
     }
     var copiedAnnotation: Annotation?
     var pasteCascadeCount: Int = 0
@@ -63,7 +64,12 @@ final class PinAnnotationCanvasView: NSView, NSTextFieldDelegate {
     override var acceptsFirstResponder: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
-    init(baseSampler: PixelSampler, baseSize: NSSize, imageScale: CGFloat) {
+    init(baseSampler: PixelSampler, baseSize: NSSize, imageScale: CGFloat,
+         settings: AnnotationSettings? = nil, fallbackTool: ToolKind = .rect) {
+        let preferences = settings ?? AnnotationSettings()
+        annotationSettings = preferences
+        style = preferences.value.style
+        activeTool = preferences.value.lastTool ?? fallbackTool
         self.baseSampler = baseSampler
         self.baseSize = baseSize
         self.imageScale = imageScale
@@ -80,6 +86,11 @@ final class PinAnnotationCanvasView: NSView, NSTextFieldDelegate {
     }
 
     private func updateHoverCursor(at p: CGPoint) {
+        if polyline.isActive {
+            hoveredIndex = nil; hoveredHandle = nil
+            applyCursor(.crosshair)
+            return
+        }
         let z = max(0.05, zoomProvider())
         if textField != nil {
             hoveredHandle = nil
@@ -133,12 +144,13 @@ final class PinAnnotationCanvasView: NSView, NSTextFieldDelegate {
         AnnotationRenderer.drawAnnotations(
             in: ctx,
             annotations: doc.objects,
-            draft: draft,
+            draft: draftAnnotation,
             skipIndex: editingIndex,
             sampler: baseSampler,
             imageScale: imageScale,
             clipRect: canvasRect
         )
+        drawLastVertex(in: ctx, zoom: z)
         if textField != nil, editingOuterBox.width >= 4 {
             AnnotationTextEditorChrome.drawLiveBackdrop(outerBox: editingOuterBox, tail: editingTail, style: style, in: ctx, zoom: z)
         }
@@ -195,6 +207,7 @@ final class PinAnnotationCanvasView: NSView, NSTextFieldDelegate {
 
     override func mouseMoved(with event: NSEvent) {
         let p = logicalPoint(for: event)
+        if polyline.isActive { previewPolyline(at: p, shift: event.modifierFlags.contains(.shift)) }
         lastHoverPoint = p
         if dragState == nil { updateHoverCursor(at: p) }
         if activeTool == .eraser { needsDisplay = true }
@@ -219,6 +232,7 @@ final class PinAnnotationCanvasView: NSView, NSTextFieldDelegate {
         }
         let z = max(0.05, zoomProvider())
         let p = logicalPoint(for: event)
+        if polyline.isActive { clickPolyline(at: p, event: event); return }
         if event.clickCount == 2 {
             if let selIdx = selectedIndex, doc.objects.indices.contains(selIdx) {
                 let hitH = doc.objects[selIdx].hitEditableHandle(at: p, radius: 10.0 / z)
@@ -273,7 +287,7 @@ final class PinAnnotationCanvasView: NSView, NSTextFieldDelegate {
             if hit { needsDisplay = true }
         } else {
             dragState = .drawing(tool: tool, start: p)
-            draft = (tool == .text) ? nil : buildDraft(tool: tool, from: p, to: p, shift: false)
+            draftAnnotation = (tool == .text) ? nil : buildDraft(tool: tool, from: p, to: p, shift: false)
         }
     }
 
@@ -283,34 +297,16 @@ final class PinAnnotationCanvasView: NSView, NSTextFieldDelegate {
         let shift = event.modifierFlags.contains(.shift)
         switch state {
         case .drawing(let tool, let start):
-            if tool == .pen, var cur = draft, case .pen(var pts) = cur.payload {
-                if let last = pts.last, hypot(p.x - last.x, p.y - last.y) >= 2.0 {
-                    pts.append(p); cur.payload = .pen(points: pts); draft = cur
-                }
-            } else if tool == .highlighter, var cur = draft, case .highlighter(var pts) = cur.payload {
-                if shift {
-                    cur.payload = .highlighter(points: [start, Geometry.angleSnappedEnd(from: start, to: p)])
-                    draft = cur
-                } else if let last = pts.last, hypot(p.x - last.x, p.y - last.y) >= 2.0 {
-                    pts.append(p); cur.payload = .highlighter(points: pts); draft = cur
-                }
-            } else {
-                draft = buildDraft(tool: tool, from: start, to: p, shift: shift)
-            }
+            draftAnnotation = draftAnnotation?.extendingStroke(from: start, to: p, shift: shift)
+                ?? buildDraft(tool: tool, from: start, to: p, shift: shift)
         case .erasing(let lastPt, let erased):
             lastHoverPoint = p
             let hit = doc.eraseAlongSegment(from: lastPt, to: p, radius: style.eraserRadius)
             dragState = .erasing(lastPt: p, erased: erased || hit)
             needsDisplay = true
         case .moving(let index, let startPt, let initial, let moved):
-            let rawDx = p.x - startPt.x, rawDy = p.y - startPt.y
-            let z = max(0.05, zoomProvider())
-            guard moved || hypot(rawDx, rawDy) >= 2.5 / z else { return }
-            let lockedDx: CGFloat = (shift && abs(rawDy) > abs(rawDx)) ? 0 : rawDx
-            let lockedDy: CGFloat = (shift && abs(rawDx) >= abs(rawDy)) ? 0 : rawDy
-            let clamped = initial.clampedTranslationDelta(dx: lockedDx, dy: lockedDy, within: CGRect(origin: .zero, size: baseSize))
-            var next = initial
-            next.translate(dx: clamped.x, dy: clamped.y)
+            guard moved || hypot(p.x - startPt.x, p.y - startPt.y) >= 2.5 / max(0.05, zoomProvider()) else { return }
+            let next = initial.moved(from: startPt, to: p, shift: shift, within: CGRect(origin: .zero, size: baseSize))
             doc.updateWithoutHistory(at: index) { $0 = next }
             dragState = .moving(index: index, startPt: startPt, initial: initial, moved: true)
             needsDisplay = true
@@ -345,11 +341,12 @@ final class PinAnnotationCanvasView: NSView, NSTextFieldDelegate {
                    case .text(let o, _, _, let t) = buildDraft(tool: .text, from: start, to: p, shift: event.modifierFlags.contains(.shift)).payload {
                     origin = o; tail = t
                 } else { origin = start; tail = nil }
-                draft = nil
+                draftAnnotation = nil
                 startTextField(at: origin, existing: nil, tail: tail)
                 return
             }
-            if let d = draft, !d.isTrivial {
+            if beginPolylineIfNeeded(tool: tool, start: start) { return }
+            if let d = draftAnnotation, !d.isTrivial {
                 doc.append(d)
                 if tool != .pen && tool != .highlighter {
                     selectedIndex = doc.objects.count - 1
@@ -359,7 +356,7 @@ final class PinAnnotationCanvasView: NSView, NSTextFieldDelegate {
                       let hit = doc.hitIndex(at: p, tolerance: 7.0 / max(0.05, zoomProvider())) {
                 selectedIndex = hit
             }
-            draft = nil
+            draftAnnotation = nil
         case .erasing(_, let erased):
             doc.commitTransaction(changed: erased)
             onDocStateChanged?()
@@ -393,8 +390,7 @@ struct PinToolbarPanel {
         barView.activeTool = .rect
         barView.refreshState()
         subbarView.isPinEditorMode = true
-        subbarView.activeTool = .rect
-        subbarView.refresh()
+        subbarView.syncStyle(AnnotationStyle(), tool: .rect)
 
         let w = max(barView.frame.width, subbarView.frame.width)
         let h = ToolbarView.barHeight + 6 + ToolbarSubbarView.subHeight
@@ -426,7 +422,6 @@ struct PinToolbarPanel {
         }
         let showSub = (subbarView.activeTool != nil || barView.activeTool != nil)
         subbarView.isHidden = !showSub
-        if showSub { subbarView.refresh() }
 
         let barH = ToolbarView.barHeight
         let subH = ToolbarSubbarView.subHeight
@@ -492,51 +487,43 @@ struct PinToolbarPanel {
 extension PinAnnotationCanvasView {
     func syncStyleFromSelectedObject() {
         guard let idx = selectedIndex, doc.objects.indices.contains(idx) else { return }
-        let obj = doc.objects[idx]
-        if let presetIdx = RGBAColor.presets.firstIndex(of: obj.style.color) {
-            colorIndex = presetIdx
-        }
-        style = obj.style
-        if case .text = obj.payload {
-            style.lineWidth = min(ToolbarSubbarView.maxStroke, max(ToolbarSubbarView.minStroke, ((obj.style.fontSize - 10.0) / 3.0).rounded()))
-        }
+        style = doc.objects[idx].style
     }
 
-    func applyStyleColor(_ idx: Int) {
-        colorIndex = idx
-        if textField != nil { refreshLiveTextField(); return }
-        if let sel = selectedIndex {
-            doc.modifyWithHistory(at: sel) { $0.style.color = style.color }
-            onDocStateChanged?()
-            needsDisplay = true
-        }
+    func syncToolbar(_ bar: ToolbarView, _ subbar: ToolbarSubbarView) {
+        bar.tools = annotationSettings.value.tools
+        bar.activeTool = activeTool
+        bar.canUndo = polyline.isActive || doc.canUndo
+        bar.canRedo = !polyline.isActive && doc.canRedo
+        bar.nextStepNumber = doc.nextStepNumber()
+        subbar.syncStyle(style, tool: activeStyleTool)
     }
 
-    func applyStrokeWidth(_ w: CGFloat) {
-        let clamped = min(ToolbarSubbarView.maxStroke, max(ToolbarSubbarView.minStroke, w.rounded()))
-        style.lineWidth = clamped
-        style.fontSize = min(64.0, max(12.0, round(10.0 + clamped * 3.0)))
-        style.mosaicBlockSize = min(36.0, max(5.0, round(4.0 + clamped * 1.8)))
-        if textField != nil { refreshLiveTextField(); onDocStateChanged?(); return }
-        if let sel = selectedIndex {
-            doc.modifyWithHistory(at: sel) {
-                $0.style.lineWidth = style.lineWidth
-                $0.style.fontSize = style.fontSize
-                $0.style.mosaicBlockSize = style.mosaicBlockSize
-                if case .text(let origin, let content, _, let tail) = $0.payload {
-                    let sz = AnnotationRenderer.measureText(content, fontSize: $0.style.fontSize, capsule: $0.style.textCapsule)
-                    $0.payload = .text(origin: origin, content: content, measuredSize: sz, tail: tail)
-                }
-            }
-            onDocStateChanged?()
-            needsDisplay = true
-        }
+    func changeStyle(_ action: ToolbarView.Action) {
+        if case .togglePolyline = action { finishPolyline() }
+        annotationSettings.apply(action, for: activeStyleTool, style: &style, document: &doc,
+                                 selected: textField == nil ? selectedIndex : nil)
+        if polyline.isActive { draftAnnotation = polyline.annotation(style: style) }
+        if textField != nil { refreshLiveTextField() }
+        onDocStateChanged?()
+        needsDisplay = true
+    }
+
+    func adjustSize(by delta: CGFloat) {
+        changeStyle(.selectStroke(style.sliderValue(for: activeStyleTool) + delta))
+    }
+
+    private func selectTool(_ tool: ToolKind?) {
+        finishPolyline()
+        annotationSettings.select(tool)
+        activeTool = tool
+        onDocStateChanged?()
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if textField != nil, !isHidden, event.shortcutModifiers == .command,
            event.charactersIgnoringModifiers?.lowercased() == "b" {
-            togglePinTextCapsule(); return true
+            changeStyle(.toggleTextCapsule); return true
         }
         guard textField == nil, !isHidden else { return super.performKeyEquivalent(with: event) }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -550,6 +537,10 @@ extension PinAnnotationCanvasView {
     private func handlePinCommandShortcut(_ event: NSEvent, shift: Bool) -> Bool {
         let chars = CanvasAction.singleKeyToken(for: event.keyCode) ?? (event.charactersIgnoringModifiers?.lowercased() ?? "")
         if chars == "z" || chars == "y" {
+            if polyline.isActive {
+                if chars == "z" && !shift { undoPolylineVertex() }
+                return true
+            }
             selectedIndex = nil
             _ = ((chars == "y") || shift) ? doc.redo() : doc.undo()
             onDocStateChanged?(); needsDisplay = true; return true
@@ -573,7 +564,7 @@ extension PinAnnotationCanvasView {
             }
             return true
         }
-        if chars == "b" { togglePinTextCapsule(); return true }
+        if chars == "b" { changeStyle(.toggleTextCapsule); return true }
         if event.keyCode == 33 || event.keyCode == 30 || chars == "[" || chars == "]" {
             guard let idx = selectedIndex,
                   let nextIdx = doc.reorder(at: idx, forward: event.keyCode == 30 || chars == "]", toExtreme: shift) else { return false }
@@ -588,6 +579,14 @@ extension PinAnnotationCanvasView {
         let shift = event.modifierFlags.contains(.shift)
         let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
 
+        if polyline.isActive {
+            switch event.keyCode {
+            case 53: finishPolyline(cancel: true); return
+            case 36, 76: finishPolyline(select: true); return
+            case 51, 117: undoPolylineVertex(); return
+            default: break
+            }
+        }
         if event.keyCode == 53 {
             if selectedIndex != nil { selectedIndex = nil } else { onCancel?() }
             return
@@ -609,72 +608,29 @@ extension PinAnnotationCanvasView {
         }
         if activeTool != nil, selectedIndex == nil {
             let step: CGFloat = shift ? 3.0 : 1.0
-            if event.keyCode == 126 || event.keyCode == 124 { applyStrokeWidth(style.lineWidth + step); onDocStateChanged?(); return }
-            if event.keyCode == 125 || event.keyCode == 123 { applyStrokeWidth(style.lineWidth - step); onDocStateChanged?(); return }
+            if event.keyCode == 126 || event.keyCode == 124 { adjustSize(by: step); return }
+            if event.keyCode == 125 || event.keyCode == 123 { adjustSize(by: -step); return }
         }
-        if !cmd, chars == "k" { togglePinTextCapsule(); return }
-        if !cmd, chars == "e" { activeTool = (activeTool == .eraser) ? nil : .eraser; onDocStateChanged?(); return }
-        if !cmd, let n = Int(chars), let tool = ToolKind(rawValue: n) { activeTool = (activeTool == tool) ? nil : tool; onDocStateChanged?() }
-    }
-
-    func togglePinTextCapsule() {
-        style.textCapsule.toggle()
-        if textField != nil { refreshLiveTextField(); onDocStateChanged?(); return }
-        if let idx = selectedIndex, case .text(let o, let c, _, let tail) = doc.objects[idx].payload {
-            let newCap = !doc.objects[idx].style.textCapsule
-            style.textCapsule = newCap
-            let sz = AnnotationRenderer.measureText(c, fontSize: doc.objects[idx].style.fontSize, capsule: newCap)
-            doc.modifyWithHistory(at: idx) { $0.style.textCapsule = newCap; $0.payload = .text(origin: o, content: c, measuredSize: sz, tail: tail) }
-        }
-        onDocStateChanged?(); needsDisplay = true
-    }
-
-    func applyArrowStyle(_ arrowStyle: ArrowStyle) {
-        style.arrowStyle = arrowStyle
-        if let idx = selectedIndex, doc.objects.indices.contains(idx), case .arrow = doc.objects[idx].payload {
-            doc.modifyWithHistory(at: idx) { $0.style.arrowStyle = arrowStyle }
-        }
-        onDocStateChanged?(); needsDisplay = true
-    }
-
-    func toggleDashed() {
-        style.dashed.toggle()
-        if let idx = selectedIndex, doc.objects.indices.contains(idx) {
-            switch doc.objects[idx].payload {
-            case .arrow, .line: doc.modifyWithHistory(at: idx) { $0.style.dashed = style.dashed }
-            default: break
-            }
-        }
-        onDocStateChanged?(); needsDisplay = true
-    }
-
-    func applyShapeStyle(_ shapeStyle: ShapeStyle) {
-        style.shapeStyle = shapeStyle
-        if let idx = selectedIndex, doc.objects.indices.contains(idx) {
-            switch doc.objects[idx].payload {
-            case .rect, .ellipse: doc.modifyWithHistory(at: idx) { $0.style.shapeStyle = shapeStyle }
-            default: break
-            }
-        }
-        onDocStateChanged?(); needsDisplay = true
+        if !cmd, chars == "k" { changeStyle(.toggleTextCapsule); return }
+        if !cmd, chars == "e" { selectTool(activeTool == .eraser ? nil : .eraser); return }
+        if !cmd, let n = Int(chars), let tool = ToolKind(rawValue: n) { selectTool(activeTool == tool ? nil : tool) }
     }
 
     func handleEditorToolbarAction(_ act: ToolbarView.Action, baseImage: CGImage?) -> Bool {
         switch act {
-        case .toggleTextCapsule: togglePinTextCapsule(); return true
-        case .selectColor(let c): applyStyleColor(c); onDocStateChanged?(); return true
-        case .selectStroke(let w): applyStrokeWidth(w); onDocStateChanged?(); return true
+        case .toggleTextCapsule, .selectColor, .selectStroke: changeStyle(act); return true
         default: break
         }
         commitTextField()
         switch act {
-        case .selectTool(let t): activeTool = t; onDocStateChanged?()
-        case .selectArrowStyle(let s): applyArrowStyle(s)
-        case .toggleDashed: toggleDashed()
-        case .selectShapeStyle(let s): applyShapeStyle(s)
+        case .selectTool(let t): selectTool(t)
+        case .selectArrowStyle, .toggleDashed, .selectShapeStyle, .togglePolyline: changeStyle(act)
+        case .undo where polyline.isActive: undoPolylineVertex()
+        case .redo where polyline.isActive: break
+        case .confirmCopy: finishPolyline(); return false
         case .undo: selectedIndex = nil; _ = doc.undo(); needsDisplay = true; onDocStateChanged?()
         case .redo: selectedIndex = nil; _ = doc.redo(); needsDisplay = true; onDocStateChanged?()
-        case .clearAnnotations: doc.clearAll(); selectedIndex = nil; needsDisplay = true; onDocStateChanged?()
+        case .clearAnnotations: finishPolyline(cancel: true); doc.clearAll(); selectedIndex = nil; needsDisplay = true; onDocStateChanged?()
         case .autoRedact:
             guard let img = baseImage else { return true }
             let useBlur = (activeTool == .gaussianBlur), st = style, area = CGRect(origin: .zero, size: baseSize)
@@ -693,7 +649,7 @@ extension PinAnnotationCanvasView {
     }
 
     func buildDraft(tool: ToolKind, from a: CGPoint, to b: CGPoint, shift: Bool) -> Annotation {
-        let existingStep: Int? = if case .step(_, _, let n) = draft?.payload { n } else { nil }
+        let existingStep: Int? = if case .step(_, _, let n) = draftAnnotation?.payload { n } else { nil }
         return Annotation.makeDraft(
             tool: tool, from: a, to: b, shift: shift, style: style,
             limit: CGRect(origin: .zero, size: baseSize), nextStepNumber: doc.nextStepNumber(),
@@ -706,8 +662,7 @@ extension PinAnnotationCanvasView {
         var origin = pt; var text = ""; var resolvedTail = tail
         if let idx = existing, doc.objects.indices.contains(idx), case .text(let o, let c, _, let t) = doc.objects[idx].payload {
             origin = o; text = c; resolvedTail = t; editingIndex = idx
-            let st = doc.objects[idx].style
-            style.fontSize = st.fontSize; style.color = st.color; style.textCapsule = st.textCapsule
+            selectedIndex = idx
         }
         editingOrigin = origin; editingTail = resolvedTail
         let tf = NSTextField(frame: .zero)
@@ -735,28 +690,13 @@ extension PinAnnotationCanvasView {
 
     func commitTextField() {
         guard let tf = textField, let origin = editingOrigin else { return }
-        let content = tf.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let content = tf.stringValue
         let tail = editingTail
         tf.removeFromSuperview()
         textField = nil; editingOrigin = nil; editingTail = nil; editingOuterBox = .zero
         let editIdx = editingIndex; editingIndex = nil
-        if !content.isEmpty {
-            let sz = AnnotationRenderer.measureText(content, fontSize: style.fontSize, capsule: style.textCapsule)
-            if let idx = editIdx, doc.objects.indices.contains(idx) {
-                doc.modifyWithHistory(at: idx) {
-                    $0.style.color = style.color; $0.style.fontSize = style.fontSize; $0.style.textCapsule = style.textCapsule
-                    $0.payload = .text(origin: origin, content: content, measuredSize: sz, tail: tail)
-                }
-                selectedIndex = idx
-            } else {
-                doc.append(Annotation(payload: .text(origin: origin, content: content, measuredSize: sz, tail: tail), style: style))
-                selectedIndex = doc.objects.count - 1
-            }
-            onDocStateChanged?()
-        } else if let idx = editIdx, doc.objects.indices.contains(idx) {
-            doc.remove(at: idx); selectedIndex = nil; onDocStateChanged?()
-        }
-        needsDisplay = true
+        selectedIndex = doc.commitText(content, at: origin, tail: tail, style: style, replacing: editIdx)
+        onDocStateChanged?()
     }
 
     func cancelTextField() {
@@ -764,10 +704,8 @@ extension PinAnnotationCanvasView {
         tf.removeFromSuperview()
         textField = nil; editingOrigin = nil; editingTail = nil; editingOuterBox = .zero
         let editIdx = editingIndex; editingIndex = nil
-        if let idx = editIdx, doc.objects.indices.contains(idx) {
-            selectedIndex = idx; syncStyleFromSelectedObject(); onDocStateChanged?()
-        }
-        needsDisplay = true
+        selectedIndex = editIdx
+        onDocStateChanged?()
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {

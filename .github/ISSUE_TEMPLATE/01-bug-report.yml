@@ -1,0 +1,37 @@
+name: 问题反馈 / Bug Report
+description: 报告功能异常、闪退或性能问题。Report a bug, crash, or slowdown.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先[搜索已有 Issue](https://github.com/xy-tuoren/MSnip/issues?q=is%3Aissue)，每条只反馈一个问题。方便的话，请用[最新版](https://github.com/xy-tuoren/MSnip/releases/latest)再试一次。
+
+        Please [search existing issues](https://github.com/xy-tuoren/MSnip/issues?q=is%3Aissue) and report one bug at a time. If possible, try the [latest release](https://github.com/xy-tuoren/MSnip/releases/latest) first.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 问题描述 / Bug description
+      description: |
+        请说明使用的应用、操作步骤、预期和实际结果，以及出现频率。可附截图或录屏，建议先粘贴截图再复制诊断信息。
+        Include the app, steps, expected and actual results, and how often it happens. Paste any screenshots or attach a recording before copying diagnostics.
+      placeholder: |
+        例如，在 Safari 里用触控板快速滚动时，长截图中间会重复一段文字。慢慢滚动就正常。
+        For example, scrolling quickly with the trackpad in Safari duplicates a paragraph in the stitched screenshot. Scrolling slowly works.
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 诊断信息 / Diagnostics
+      description: |
+        建议复现后点击「设置 › 通用 › 配置与诊断 › 复制诊断信息」，粘贴到这里。无法复制时，可填写 MSnip 和 macOS 版本及安装方式。
+        报告含系统信息、权限状态和最近日志。Issue 公开可见，请先移除报告和附件中的个人信息与密钥。
+
+        After the issue occurs, use Settings › General › Settings & Diagnostics › Copy Diagnostics and paste here. If unavailable, share your MSnip and macOS versions and install method.
+        Reports include system details, permissions, and recent logs. Issues are public. Remove personal information and keys from reports and attachments.
+      render: text
+    validations:
+      required: false

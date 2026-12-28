@@ -10,6 +10,9 @@ arch="$(uname -m)"
 triple="$arch-apple-macosx14.0"
 release_flags "$arch"
 prepare_release_imports "$work" "$triple"
+# 应用回归和核心单测使用与成品相同的单模块访问级别，保留测试依赖的中文键。
+build_localization_packer "$work"
+"$work/pack-localizations" --core-only "$work"
 compile=(swiftc -swift-version 5 -package-name MSnip -module-name MSnip -DSWIFT_PACKAGE
     -target "$triple" -I "$work/Imports" -whole-module-optimization
     "${RELEASE_SWIFT_FLAGS[@]}" "${RELEASE_LINK_FLAGS[@]}")
@@ -19,7 +22,7 @@ if [[ "$#" -eq 0 ]]; then
     echo '==> Release 单模块单测'
     sources=()
     while IFS= read -r -d '' file; do sources+=("$file"); done < <(
-        find "$PWD/Sources/MSnipCore" "$PWD/Sources/MSnipTests" -name '*.swift' -print0
+        find "$work/MSnipCore" "$PWD/Sources/MSnipTests" -name '*.swift' -print0
     )
     "${compile[@]}" "${sources[@]}" -o "$work/MSnipTests"
     "$work/MSnipTests"
@@ -33,7 +36,7 @@ bridge="$PWD/Sources/MSnip/Translation/AppleNativeTranslator.swift"
 sources=()
 while IFS= read -r -d '' file; do
     if [[ "$file" != "$PWD/Sources/MSnip/main.swift" && "$file" != "$bridge" ]]; then sources+=("$file"); fi
-done < <(find "$PWD/Sources/MSnipCore" "$PWD/Sources/MSnip" -name '*.swift' -print0)
+done < <(find "$work/MSnipCore" "$PWD/Sources/MSnip" -name '*.swift' -print0)
 # 附加测试入口只用于访问同一文件的 private 视图，避免为测试调整业务代码的访问级别。
 { cat "$bridge"; echo; cat scripts/ReleaseTranslationTests.swift; } > "$work/AppleNativeTranslator.swift"
 "${compile[@]}" -parse-as-library "${sources[@]}" "$work/AppleNativeTranslator.swift" \

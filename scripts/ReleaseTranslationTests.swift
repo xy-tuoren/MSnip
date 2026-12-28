@@ -23,7 +23,11 @@ struct ReleaseTranslationTests {
                 if all || CommandLine.arguments.contains("--vision") { try await ReleaseVisionTests.run() }
                 guard all || CommandLine.arguments.contains("--translation") else { exit(0) }
                 try checkConfig()
+                checkSelectionRanges()
+                checkSelectionWindow()
                 checkWebSelection()
+                await checkTerminalSelection()
+                await checkSelectionAppRules()
                 checkSpeechVoices()
                 checkDualPaneSpeech()
                 await checkInputReplacement()
@@ -33,6 +37,174 @@ struct ReleaseTranslationTests {
             } catch { fail(error.localizedDescription) }
         }
         app.run()
+    }
+
+    /// 没有控件命中接口时，用从前到后排列的窗口信息复现自绘聊天区，测试不读取真实桌面。
+    static func checkSelectionWindow() {
+        let frame = CGRect(x: -900, y: 35, width: 820, height: 620)
+        let point = CGPoint(x: -415, y: 270)
+        func row(_ id: UInt32, _ pid: pid_t, _ rect: CGRect, layer: Int = 0) -> [String: Any] {
+            [kCGWindowNumber as String: id, kCGWindowOwnerPID as String: pid,
+             kCGWindowBounds as String: rect.dictionaryRepresentation,
+             kCGWindowLayer as String: layer, kCGWindowAlpha as String: 1.0]
+        }
+        let chat = row(10, 42, frame)
+        let overlay = CGRect(x: -490, y: 180, width: 180, height: 140)
+        func target(_ windows: [[String: Any]], at p: CGPoint = point, status: AXError = .notImplemented,
+                    secure: Bool = false) -> CGWindowID? {
+            SelectionAXReader.menuWindowID(at: p, pid: 42, frame: frame, status: status, secure: secure, windows: windows)
+        }
+        guard target([chat]) == 10, target([row(11, 43, .zero), chat]) == 10,
+              target([chat], status: .cannotComplete) == nil, target([chat], status: .noValue) == nil,
+              target([chat], status: .success) == nil, target([chat], secure: true) == nil,
+              target([row(0, 42, frame)]) == nil, target([row(11, 42, frame, layer: 3)]) == nil,
+              target([chat], at: .zero) == nil, target([]) == nil,
+              target([row(11, 43, frame), chat]) == nil,
+              target([row(11, 42, overlay, layer: 3), chat]) == nil,
+              target([row(11, 42, frame.offsetBy(dx: 12, dy: 0))]) == nil,
+              target([row(11, 42, frame), chat]) == nil else {
+            fail("增强划词只可在落点对应唯一的前台焦点窗口时使用拷贝菜单")
+        }
+        print("  ✓ 自绘窗口的落点、遮挡、同应用浮窗与重叠窗口保护")
+    }
+
+    /// 应用规则与菜单借用只写入独立偏好域和临时剪贴板，不操作真实应用或发送按键。
+    static func checkSelectionAppRules() async {
+        let suite = "MSnip.selection.test." + UUID().uuidString
+        let source = "test.chat"
+        guard let prefs = UserDefaults(suiteName: suite),
+              let rule = SelectionAppRule(source, defaults: prefs),
+              let other = SelectionAppRule("test.chat.other", defaults: prefs) else { fail("无法建立应用规则测试") }
+        defer { prefs.removePersistentDomain(forName: suite) }
+        guard !rule.enabled, rule.takeSuggestion(), !rule.takeSuggestion(), !rule.enabled,
+              SelectionAppRule(nil) == nil, SelectionAppRule("  ") == nil, SelectionAppRule("com.apple.Passwords") == nil,
+              SelectionAppRule("com.1password.1password") == nil else { fail("应用规则必须默认关闭、只推荐一次并跳过敏感应用") }
+        rule.enabled = true
+        guard SelectionAppRule("test.Chat", defaults: prefs)?.enabled == true, !other.enabled,
+              other.takeSuggestion(), !rule.takeSuggestion() else { fail("应用规则串用或未持久化") }
+        rule.enabled = false
+        guard !rule.enabled, !rule.takeSuggestion() else { fail("关闭增强划词后再次推荐") }
+
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        func put(_ value: String, sourceID: String? = nil) {
+            board.clearContents()
+            board.setString(value, forType: .string)
+            if let sourceID { board.setString(sourceID, forType: .init("org.nspasteboard.source")) }
+        }
+        func restored() -> Bool { board.string(forType: .string) == "old" }
+        var presses = 0, keys = 0
+        var current = true
+        func request(_ automatic: Bool, _ press: @escaping () -> Bool) -> SelectionTextGrabber.CopyRequest {
+            SelectionTextGrabber.CopyRequest(bundleID: source, isCurrent: { current }, pressMenu: {
+                presses += 1
+                return press()
+            }, sendKey: { keys += 1; put("key"); return true },
+            expectedCount: automatic ? board.changeCount : nil, board: board)
+        }
+        for automatic in [false, true] {
+            put("old")
+            let result = await SelectionTextGrabber.copyViaControlledCommand(request(automatic) {
+                put("word", sourceID: source)
+                return true
+            })
+            guard result.text == "word", result.restoredMenuText, restored() else { fail("成功菜单取词未归还或未认领") }
+            for type in ["public.jpeg", "public.file-url", "public.tab-separated-values-text", "org.nspasteboard.TransientType"] {
+                put("old")
+                let mixed = await SelectionTextGrabber.copyViaControlledCommand(request(automatic) {
+                    put("word")
+                    board.setData(Data(), forType: .init(type))
+                    return true
+                })
+                guard !mixed.restoredMenuText, !automatic || mixed.text == nil, restored()
+                else { fail("图片、文件、表格或临时写入被当成普通文字") }
+            }
+        }
+        put("old")
+        let failed = await SelectionTextGrabber.copyViaControlledCommand(request(true) { put("late"); return false })
+        guard !failed.restoredMenuText, failed.text == nil, restored() else { fail("菜单按下失败不能使用写入内容") }
+        board.clearContents()
+        board.writeObjects(["one" as NSString, "two" as NSString])
+        let multi = await SelectionTextGrabber.copyViaControlledCommand(request(true) {
+            board.clearContents()
+            board.writeObjects(["first" as NSString, "second" as NSString])
+            return true
+        })
+        guard multi.text == nil, !multi.restoredMenuText,
+              board.pasteboardItems?.compactMap({ $0.string(forType: .string) }) == ["one", "two"]
+        else { fail("多项复制不能当作选文，原剪贴板应逐项恢复") }
+        board.clearContents()
+        board.setData(Data(count: 16 * 1024 * 1024 + 1), forType: .png)
+        let largeCount = board.changeCount
+        _ = await SelectionTextGrabber.copyViaControlledCommand(request(true) { fail("快照超过上限仍点菜单") })
+        guard board.changeCount == largeCount else { fail("无法保存原剪贴板时改变了剪贴板") }
+        let stale = request(true) { fail("剪贴板改变后仍按菜单") }
+        put("user")
+        _ = await SelectionTextGrabber.copyViaControlledCommand(stale)
+        let foreign = await SelectionTextGrabber.copyViaControlledCommand(request(true) {
+            put("foreign", sourceID: "test.other")
+            return true
+        })
+        guard foreign.text == nil, board.string(forType: .string) == "foreign" else { fail("覆写了其他来源的剪贴板") }
+        let duplicate = await SelectionTextGrabber.copyViaControlledCommand(request(true) {
+            put("word"); put("new")
+            return true
+        })
+        guard duplicate.text == nil, board.string(forType: .string) == "new" else { fail("覆盖了更新的复制") }
+        put("old")
+        let lost = await SelectionTextGrabber.copyViaControlledCommand(request(true) {
+            put("word")
+            current = false
+            return true
+        })
+        guard lost.text == nil, restored() else { fail("切换目标后只能归还剪贴板") }
+        _ = await SelectionTextGrabber.copyViaControlledCommand(request(true) { fail("焦点变化后仍点菜单") })
+        current = true
+        board.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+        _ = await SelectionTextGrabber.copyViaControlledCommand(request(true) { fail("借用了受保护的剪贴板") })
+        board.clearContents()
+        let empty = await SelectionTextGrabber.copyViaControlledCommand(request(true) { put("word"); return true })
+        guard empty.restoredMenuText, board.types?.isEmpty == true else { fail("未还原空剪贴板") }
+        let count = presses
+        var noMenu = request(true) { fail("不存在的菜单") }
+        noMenu.pressMenu = nil
+        _ = await SelectionTextGrabber.copyViaControlledCommand(noMenu)
+        guard keys == 0, presses == count else { fail("自动划词不能发送按键") }
+        put("old")
+        noMenu.expectedCount = nil
+        let key = await SelectionTextGrabber.copyViaControlledCommand(noMenu)
+        guard keys == 1, key.text == "key", !key.restoredMenuText, restored() else { fail("主动按键取词不能推荐") }
+        guard SelectionTextGrabber.reserve() else { fail("迟到拷贝测试占位失败") }
+        let pending = Task { @MainActor in
+            await SelectionTextGrabber.copyViaControlledCommand(request(true) {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return true
+            })
+        }
+        guard await pending.value.watchingLateCopy, SelectionTextGrabber.isBusy else { fail("已点菜单后取消应等待迟到写入") }
+        put("delayed")
+        for _ in 0..<100 where SelectionTextGrabber.isBusy { try? await Task.sleep(for: .milliseconds(10)) }
+        guard restored(), !SelectionTextGrabber.isBusy, keys == 1 else { fail("已取消的菜单取词未归还剪贴板或发送了按键") }
+        print("  ✓ 按应用开启与撤销、菜单取词、原剪贴板恢复、混合格式、焦点及迟到写入保护")
+    }
+
+    static func checkSelectionRanges() {
+        func span(_ start: Int, _ count: Int) -> AXValue {
+            var range = CFRange(location: start, length: count)
+            return AXValueCreate(.cfRange, &range)!
+        }
+        let one = span(1, 4), empty = span(0, 0)
+        let list = [one] as CFArray
+        guard let (_, range) = SelectionAXReader.selectedRange(nil, ranges: list),
+              SelectionGestureFilter.selectedSubstring(in: "a😀中文b", range: range) == "😀中文",
+              SelectionAXReader.selectedRange(NSNull(), ranges: list)?.1 == range,
+              SelectionAXReader.selectedRange(empty, ranges: list)?.1.length == 0,
+              SelectionAXReader.selectedRange(nil, ranges: [one, empty] as CFArray) == nil,
+              SelectionAXReader.selectedRange(nil, ranges: ["invalid"] as CFArray) == nil,
+              SelectionAXReader.selectedRange(span(-1, 1), ranges: nil) == nil,
+              SelectionAXReader.selectedRange(span(Int.max - 1, 4), ranges: nil) == nil
+        else { fail("单段、空选区、多段与无效的辅助功能选区范围") }
+        print("  ✓ 辅助功能单段选区、空选区、多光标及越界保护")
     }
 
     /// 用系统 marker 表示本地样例的选区，不读取真实窗口、辅助功能权限或剪贴板。
@@ -106,6 +278,135 @@ struct ReleaseTranslationTests {
               SelectionAXReader.paragraphText("hello", markers: span(1, 6), query: { _, _ in nil }) == nil
         else { fail("网页选区失效时应保留原文") }
         print("  ✓ 网页选区正反向、容器起点、局部选择与查询失败回退")
+    }
+
+    /// 离屏模拟终端自行画高亮并复制。只操作独立剪贴板，不对真实应用发送事件。
+    static func checkTerminalSelection() async {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let terminal = "com.mitchellh.ghostty"
+        let text = "这是七个测试字"
+        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 64))
+        view.string = text
+        let range = NSRange(location: 0, length: text.utf16.count)
+        view.setSelectedRange(NSRange(location: 0, length: 0))
+        view.layoutManager?.addTemporaryAttribute(.backgroundColor, value: NSColor.selectedTextBackgroundColor,
+                                                   forCharacterRange: range)
+        guard view.accessibilitySelectedTextRange().length == 0, view.accessibilitySelectedText()?.isEmpty != false
+        else { fail("仅画高亮时不应产生原生选区") }
+        func write(_ value: String, source: String? = nil) {
+            board.clearContents()
+            board.setString(value, forType: .string)
+            if let source { board.setString(source, forType: .init("org.nspasteboard.source")) }
+        }
+        write("old")
+        var down = board.changeCount
+        func read(_ release: Int, app: String? = nil) -> String? {
+            SelectionTextGrabber.terminalSelection(from: board, before: down, bundleID: app ?? terminal,
+                                                   releaseCount: release)
+        }
+        guard read(down) == nil, board.changeCount == down, board.string(forType: .string) == "old"
+        else { fail("空选区不得复制或使用旧剪贴板") }
+        // pbcopy 的 NSStringPboardType 经 AppKit 映射到纯文本 UTI。
+        let released = ProcessInfo.processInfo.systemUptime
+        let writer = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(20))
+            let legacy = NSPasteboard.PasteboardType("NSStringPboardType")
+            board.declareTypes([legacy], owner: nil)
+            board.setString(text, forType: legacy)
+        }
+        guard await SelectionTextGrabber.waitForTerminalCopy(on: board, before: down, releasedAt: released)
+        else { fail("未接到松手后写入的文本") }
+        await writer.value
+        guard !(await SelectionTextGrabber.waitForTerminalCopy(on: board, before: down, releasedAt: released - 1))
+        else { fail("超时手势不能认领剪贴板") }
+        let written = board.changeCount
+        guard read(down) == text, read(written) == nil, read(down, app: "com.apple.Safari") == nil,
+              board.changeCount == written, board.string(forType: .string) == text
+        else { fail("只认终端松手后写入的单项纯文本，且不得改写剪贴板") }
+        let editor = "com.todesktop.230313mzl4w4u92"
+        func editorRead(_ focus: EditorFocusClassification, _ bundle: String = editor) -> String? {
+            SelectionTextGrabber.terminalSelection(from: board, before: down, bundleID: bundle,
+                                                   releaseCount: down, editorFocus: focus)
+        }
+        guard read(down, app: editor) == nil, editorRead(.nonTerminalInput) == nil,
+              editorRead(.indeterminate) == nil, editorRead(.terminal) == text,
+              editorRead(.terminal, "com.microsoft.Excel") == nil, editorRead(.terminal, "com.tencent.xinWeChat") == nil,
+              board.changeCount == written else { fail("只有焦点已确认为内置终端的编辑器才能被动读取新写入") }
+        let task = Task { @MainActor in read(down) }
+        task.cancel()
+        guard await task.value == nil else { fail("已取消的手势不能认领剪贴板") }
+        write("newer")
+        guard read(down) == nil else { fail("单次路径不能接受连续两次写入") }
+        // 仍用独立系统剪贴板核对类型、来源和版本。按轮询间隔推进时钟，
+        // 让 CI 上的调度和剪贴板 IPC 耗时不影响 40ms / 65ms 的边界。
+        let lines = "这是七个测试字\n第二行"
+        func pair(_ second: String, gap: Int, source: String? = nil, type: String? = nil,
+                  current: Bool = true, firstMS: Int = 14, fillDelay: Int = 0) async -> String? {
+            let start = board.changeCount
+            write(lines)
+            var ms = firstMS
+            let clearAt = firstMS + gap
+            let fillAt = clearAt + fillDelay
+            let value = await SelectionTextGrabber.repeatedTerminalCopy(on: board, before: start, bundleID: terminal,
+                releasedAt: 0, now: { Double(ms) / 1000 }, pause: { nanoseconds in
+                    let previous = ms
+                    ms += Int(nanoseconds / 1_000_000)
+                    if previous < clearAt && ms >= clearAt { board.clearContents() }
+                    if previous < fillAt && ms >= fillAt {
+                        board.setString(second, forType: .string)
+                        if let source { board.setString(source, forType: .init("org.nspasteboard.source")) }
+                        if let type { board.setData(Data(), forType: .init(type)) }
+                    }
+                }) { current }
+            let expected = ms < clearAt ? lines : (ms < fillAt ? nil : second)
+            guard board.changeCount == start + (ms < clearAt ? 1 : 2), board.string(forType: .string) == expected
+            else { fail("被动核对不得改写或恢复剪贴板") }
+            return value
+        }
+        for gap in [7, 11, 12] {
+            guard await pair(lines, gap: gap) == lines else { fail("终端松手后同文双写未识别") }
+        }
+        guard await pair(lines, gap: 17, firstMS: 23, fillDelay: 5) == lines,
+              await pair(lines, gap: 8, firstMS: 40) == nil,
+              await pair(lines, gap: 24, firstMS: 39) == lines,
+              await pair(lines, gap: 26, firstMS: 39) == nil,
+              await pair(lines, gap: 8, firstMS: 45) == nil else { fail("只允许已核准首笔的第二次写入跨越 40ms") }
+        guard await pair("其他文字", gap: 7) == nil, await pair(lines, gap: 7, source: "another.app") == nil,
+              await pair(lines, gap: 7, type: "org.nspasteboard.ConcealedType") == nil,
+              await pair(lines, gap: 7, type: "public.rtf") == nil, await pair(lines, gap: 7, current: false) == nil,
+              await pair(lines, gap: 60) == nil else { fail("文字、来源、类型、焦点或时序不符也接受了双写") }
+        let missed = board.changeCount
+        write(lines); write(lines)
+        guard await SelectionTextGrabber.repeatedTerminalCopy(on: board, before: missed, bundleID: terminal,
+            releasedAt: ProcessInfo.processInfo.systemUptime, isCurrent: { true }) == nil
+        else { fail("漏采第一笔后不能猜测双写的是同一段文字") }
+        let cancelled = Task { @MainActor in await pair(lines, gap: 7) }
+        cancelled.cancel()
+        guard await cancelled.value == nil else { fail("已经取消仍接收终端双写") }
+        down = board.changeCount
+        write(text, source: "some.other.app")
+        guard read(down) == nil else { fail("不能接受其他应用的复制") }
+        down = board.changeCount
+        write(text, source: terminal)
+        guard read(board.changeCount) == text else { fail("松手回调前已写入的同源文本") }
+        for type in ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType", "public.jpeg"] {
+            down = board.changeCount
+            write(text)
+            board.setData(Data(), forType: .init(type))
+            guard read(down) == nil else { fail("不能接受受保护或混合格式的剪贴板") }
+        }
+        down = board.changeCount
+        board.clearContents()
+        board.writeObjects(["one" as NSString, "two" as NSString])
+        guard read(down) == nil else { fail("不能拼接多个剪贴板项目") }
+        down = board.changeCount
+        board.clearContents()
+        board.setData(text.data(using: .utf16LittleEndian), forType: .init("public.utf16-plain-text"))
+        guard read(down) == text else { fail("应接受同一项文本的等价编码") }
+        view.setSelectedRange(range)
+        guard view.accessibilitySelectedText() == text else { fail("原生选区应返回原文") }
+        print("  ✓ 终端自绘高亮、原生选区、单次自动复制、同文双写及来源、时序和隐私保护")
     }
 
     /// 使用本机可用声音与独立的内存偏好，只构造朗读请求，不播放、不下载或更改系统设置。
@@ -312,6 +613,19 @@ struct ReleaseTranslationTests {
         guard Mirror(reflecting: Probe()).children.isEmpty else { fail("测试程序仍包含字段反射信息") }
         let key: WritableKeyPath<AppConfig, Bool> = \.selectionBubbleEnabled
         var config = AppConfig()
+        config.hotKeysEnabled = true
+        guard let shortcut = config.activeCombo(for: .textTranslate), config.selectionHelp.contains(shortcut.displayString)
+        else { fail("划词提示未采用当前快捷键") }
+        config.hotKeysEnabled = false
+        let menuHelp = config.selectionHelp
+        config.hotKeysEnabled = true
+        config.setGlobalCombo(nil, for: .textTranslate)
+        guard !menuHelp.contains(shortcut.displayString), config.selectionHelp == menuHelp else {
+            fail("未绑定或关闭快捷键时应指向菜单栏")
+        }
+        config.setGlobalCombo(KeyCombo(keyCode: UInt32(kVK_ANSI_C), carbonModifiers: UInt32(cmdKey), isDoubleTap: true),
+                              for: .textTranslate)
+        guard config.selectionHelp == menuHelp else { fail("双击复制无法触发推荐，应提示菜单栏入口") }
         config[keyPath: key].toggle()
         let saved = try JSONEncoder().encode(config)
         let restored = try JSONDecoder().decode(AppConfig.self, from: saved)

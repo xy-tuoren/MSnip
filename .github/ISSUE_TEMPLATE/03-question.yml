@@ -1,0 +1,23 @@
+name: 使用咨询 / Question
+description: 了解如何使用或设置 MSnip。Ask how to use or configure MSnip.
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提问前可以先看看[常见问题](https://github.com/xy-tuoren/MSnip/blob/main/README_ZH.md#常见问题)或[搜索已有 Issue](https://github.com/xy-tuoren/MSnip/issues?q=is%3Aissue)。
+
+        Before asking, check the [FAQ](https://github.com/xy-tuoren/MSnip#faq) or [search existing issues](https://github.com/xy-tuoren/MSnip/issues?q=is%3Aissue).
+
+  - type: textarea
+    id: question
+    attributes:
+      label: 咨询内容 / Question
+      description: |
+        你想完成什么操作？在哪一步遇到了困难？试过哪些方法？如需附上设置截图，请先遮住密钥和个人信息。
+        What are you trying to do, where did you get stuck, and what have you tried? Hide API keys and personal information in any screenshots you share.
+      placeholder: |
+        例如，我想把截图保存为 JPG。设置里的导出格式也适用于一键快存吗？
+        For example, I want to save screenshots as JPG. Does the export format setting also apply to Quick Save?
+    validations:
+      required: true

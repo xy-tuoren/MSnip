@@ -4,6 +4,20 @@ import Foundation
 import MSnipCore
 import QuartzCore
 
+extension NSPanel {
+    /// 屏幕休眠时，AppKit 会一直持有仍有位置或透明度动画的面板。
+    /// 移除内容后用零时长动画结束这两种动画，连同空面板一起释放。
+    func discardAnimatedPanel() {
+        orderOut(nil)
+        contentView = nil
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0
+            animator().alphaValue = 0
+            animator().setFrame(frame, display: false)
+        }
+    }
+}
+
 /// 陶瓷白立体悬浮通知卡片 HUD：
 /// - 位于屏幕底部居中黄金视线区（Dock 上方），上滑回弹入场，不遮挡顶部标签栏与标题栏；
 /// - 快存通知内置真实截图缩略图预览、底部倒计时细进度条（悬停自动暂停）与首击直达访达按钮。
@@ -43,6 +57,20 @@ enum ToastHUD {
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         return p
     }
+
+    /// 锁屏时动画完成回调可能暂停。通知和速览卡按淡出时长收起，悬停、拖动或替换时可取消。
+    static func fadeOut(_ panel: RecordingDrawPanel, to frame: NSRect, then dismiss: @escaping @MainActor () -> Void) -> DispatchWorkItem {
+        let duration = 0.20
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = duration
+            panel.animator().alphaValue = 0.0
+            panel.animator().setFrame(frame, display: true)
+        }
+        let work = DispatchWorkItem { MainActor.assumeIsolated { dismiss() } }
+        DispatchQueue.mainAfter(duration, execute: work)
+        return work
+    }
+
     // 面板的 contentView 是背板容器，判断提示身份和原地更新都用容器里的卡片。
     private static var activeCard: ToastCardView?
     private static var activeTargetFrame: NSRect = .zero
@@ -50,6 +78,37 @@ enum ToastHUD {
     private static var dismissWorkItem: DispatchWorkItem?
     private static var pendingPresentWorkItem: DispatchWorkItem?
     private static var scheduledPending: PendingToast?
+
+    /// 高频调用的无默认参数精准重载，避免全仓调用点各自展开 9 参数默认初始化代码以压缩 `__TEXT` 体积
+    @inline(never)
+    static func show(message: String) {
+        show(message: message, subtitle: nil, preview: nil, swatch: nil, near: nil, actionTitle: nil, logFailure: nil, essential: false, onAction: nil)
+    }
+
+    @inline(never)
+    static func show(message: String, essential: Bool) {
+        show(message: message, subtitle: nil, preview: nil, swatch: nil, near: nil, actionTitle: nil, logFailure: nil, essential: essential, onAction: nil)
+    }
+
+    @inline(never)
+    static func show(message: String, subtitle: String?) {
+        show(message: message, subtitle: subtitle, preview: nil, swatch: nil, near: nil, actionTitle: nil, logFailure: nil, essential: false, onAction: nil)
+    }
+
+    @inline(never)
+    static func show(message: String, subtitle: String?, essential: Bool) {
+        show(message: message, subtitle: subtitle, preview: nil, swatch: nil, near: nil, actionTitle: nil, logFailure: nil, essential: essential, onAction: nil)
+    }
+
+    @inline(never)
+    static func show(message: String, actionTitle: String?, onAction: (() -> Void)?) {
+        show(message: message, subtitle: nil, preview: nil, swatch: nil, near: nil, actionTitle: actionTitle, logFailure: nil, essential: false, onAction: onAction)
+    }
+
+    @inline(never)
+    static func show(message: String, actionTitle: String?, essential: Bool, onAction: (() -> Void)?) {
+        show(message: message, subtitle: nil, preview: nil, swatch: nil, near: nil, actionTitle: actionTitle, logFailure: nil, essential: essential, onAction: onAction)
+    }
 
     @inline(never)
     static func show(
@@ -88,7 +147,7 @@ enum ToastHUD {
             actionTitle: actionTitle,
             onTrigger: {
                 dismissImmediate()
-                DispatchQueue.main.async { onAction?() }
+                DispatchQueue.onMain { onAction?() }
             },
             onClose: { dismissImmediate() },
             onHoverChanged: { handleHoverChanged($0, holdSeconds: holdSeconds) }
@@ -123,6 +182,20 @@ enum ToastHUD {
         showProgress(message: "Download", progress: 0.75)
         pending.dismiss()
         if !isShowingProgress { failures.append("An old pending toast dismissed newer progress") }
+        show(message: "Saved", actionTitle: "Open", onAction: {})
+        guard let toast = activePanel, let view = activeCard else { return failures + ["Missing timed toast"] }
+        startCountdown(duration: 1, for: toast, view: view)
+        dismissWorkItem?.perform()
+        let oldFade = dismissWorkItem
+        handleHoverChanged(true, holdSeconds: 1)
+        handleHoverChanged(false, holdSeconds: 1)
+        oldFade?.perform()
+        if activePanel !== toast { failures.append("Stale fade dismissed the resumed toast") }
+        dismissWorkItem?.perform()
+        dismissWorkItem?.perform()
+        if activePanel != nil || activeCard != nil || dismissWorkItem != nil || toast.contentView != nil {
+            failures.append("Timed toast kept its panel, card or countdown")
+        }
         return failures
     }
 
@@ -162,7 +235,7 @@ enum ToastHUD {
                 }
             }
             pendingPresentWorkItem = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+            DispatchQueue.mainAfter(delay, execute: work)
         } else {
             presentPending(pending)
         }
@@ -174,7 +247,7 @@ enum ToastHUD {
         let view = ToastCardView(
             rawMessage: pending.currentMessage, subtitle: pending.currentSubtitle, preview: nil, swatch: nil,
             actionTitle: pending.actionTitle,
-            onTrigger: { dismissImmediate(); DispatchQueue.main.async { action() } },
+            onTrigger: { dismissImmediate(); DispatchQueue.onMain { action() } },
             onClose: { dismissImmediate() }, onHoverChanged: nil
         )
         pending.view = view
@@ -309,7 +382,8 @@ enum ToastHUD {
         scheduledPending?.isDismissed = true; scheduledPending = nil
         dismissWorkItem?.cancel(); dismissWorkItem = nil
         isHovering = false
-        activePanel?.orderOut(nil); activePanel = nil; activeCard = nil
+        activePanel?.discardAnimatedPanel()
+        activePanel = nil; activeCard = nil
     }
 
     private static func handleHoverChanged(_ hovering: Bool, holdSeconds: TimeInterval) {
@@ -329,22 +403,14 @@ enum ToastHUD {
         dismissWorkItem?.cancel(); dismissWorkItem = nil
         guard !isHovering else { view.resetProgressBarFull(); return }
         if view.hasAction { view.startProgressAnimation(duration: duration) }
-        let work = DispatchWorkItem {
+        let work = DispatchWorkItem { [weak panel] in
             MainActor.assumeIsolated {
-                guard let current = activePanel, current === panel, !isHovering else { return }
-                NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.20
-                    current.animator().alphaValue = 0.0
-                    current.animator().setFrame(activeTargetFrame.offsetBy(dx: 0, dy: -10), display: true)
-                } completionHandler: {
-                    MainActor.assumeIsolated {
-                        if activePanel === panel, !isHovering { panel.orderOut(nil); activePanel = nil; activeCard = nil }
-                    }
-                }
+                guard let panel, activePanel === panel, !isHovering else { return }
+                dismissWorkItem = fadeOut(panel, to: activeTargetFrame.offsetBy(dx: 0, dy: -10)) { dismissImmediate() }
             }
         }
         dismissWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+        DispatchQueue.mainAfter(duration, execute: work)
     }
 }
 
@@ -411,15 +477,15 @@ private final class ToastCardView: NSView {
         onClose: (() -> Void)?,
         onHoverChanged: ((Bool) -> Void)?
     ) {
-        var trimmed = rawMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmed = rawMessage.trimmed
         let tone = MessageTone.classify(trimmed)
         let isWarn = tone == .warning
         let isOK = tone == .success
         if trimmed.hasPrefix("✓") || trimmed.hasPrefix("⚠") {
-            trimmed = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)
+            trimmed = String(trimmed.dropFirst()).trimmedSpaces
         }
         self.cleanMessage = trimmed
-        self.subtitle = subtitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.subtitle = subtitle?.trimmed
         self.preview = preview.flatMap { Self.makeCompactThumb($0) }
         self.swatch = swatch
         self.actionTitle = actionTitle
@@ -486,8 +552,8 @@ private final class ToastCardView: NSView {
     }
 
     func updateProgress(message: String, subtitle: String?, progress: Double?) {
-        cleanMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.subtitle = subtitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        cleanMessage = message.trimmed
+        self.subtitle = subtitle?.trimmed
         progressFraction = progress
         if let bar = progressBarLayer, let frac = progress {
             CATransaction.begin()

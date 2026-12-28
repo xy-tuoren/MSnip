@@ -49,9 +49,6 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     var onStartLongShot: ((NSScreen, CGRect, CGImage?) -> Void)?
     var onStartRecording: ((NSScreen, CGRect, CGImage?) -> Void)?
     var onCancel: (() -> Void)?
-    var onStyleChanged: ((Int, CGFloat) -> Void)?
-    var onCapsuleChanged: ((Bool) -> Void)?
-    var onArrowStyleChanged: ((ArrowStyle) -> Void)?
     var onPrefsChanged: ((ColorCopyFormat, Bool) -> Void)?
     /// 截图中按键临时开关自动识别后通知其他屏幕同步（不写入设置）
     var onAutoSnapToggled: ((Bool) -> Void)?
@@ -88,7 +85,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         onFinishIsolatedWindow = nil; onFinishCopyColor = nil; onFinishCopyText = nil
         onFinishExtractText = nil; onFinishSilentOCR = nil; onFinishRecognizeLatex = nil
         onFinishTranslateWindow = nil; onFinishOpenBarcodeURL = nil; onOpenTranslationSettings = nil; onStartLongShot = nil
-        onStartRecording = nil; onCancel = nil; onStyleChanged = nil; onCapsuleChanged = nil; onArrowStyleChanged = nil
+        onStartRecording = nil; onCancel = nil
         onPrefsChanged = nil; onRecordingPrefsChanged = nil; onRecordingModeChanged = nil
         onRecordingMicrophoneRequest = nil
         onWatermarkConfigChanged = nil; onCornerRadiusChanged = nil; onAutoSnapToggled = nil
@@ -116,7 +113,6 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     var rememberedCornerRadiusRatio: CGFloat = 0
     var cornerRadiusRatio: CGFloat = 0 {
         didSet {
-            toolbar.cornerRadiusPt = cornerRadiusPt
             if activeSideSlider == .corner { cornerSlider.ratio = cornerRadiusRatio }
             syncGPUChromeLayers()
             if let sel = selection { setNeedsDisplay(selectionDirtyBounds(for: sel)) }
@@ -133,17 +129,9 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         guard let sel = selection ?? hoveredAutoRect, cornerRadiusRatio > 0.005 else { return 0 }
         return min(sel.width, sel.height) * 0.5 * min(1.0, max(0.0, cornerRadiusRatio))
     }
-    var backdropStyle: BackdropStyle = .none { didSet { toolbar.backdropStyle = backdropStyle; needsDisplay = true } }
-    var customPickedColor: RGBAColor? {
-        didSet {
-            toolbar.customColor = customPickedColor
-            subbar.customColor = customPickedColor
-            if let c = customPickedColor { style.color = c }
-        }
-    }
+    var backdropStyle: BackdropStyle = .none { didSet { needsDisplay = true } }
     var eyedropperActive = false {
         didSet {
-            toolbar.eyedropperActive = eyedropperActive
             subbar.eyedropperActive = eyedropperActive
             syncMagnifierView()
         }
@@ -179,23 +167,28 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         }
     }
     var doc = AnnotationDocument()
+    var polyline = PolylineDraft()
+    let annotationSettings: AnnotationSettings
+    var style: AnnotationStyle
     var activeTool: ToolKind? {
-        didSet { doubleClickCopyGuard.reset(); toolbar.activeTool = activeTool; subbar.activeTool = activeTool; syncMagnifierView() }
-    }
-    var colorIndex: Int = 0 {
         didSet {
-            if customPickedColor == nil {
-                style.color = RGBAColor.presets[min(max(0, colorIndex), RGBAColor.presets.count - 1)]
-            }
-            toolbar.colorIndex = colorIndex
-            subbar.colorIndex = colorIndex
+            doubleClickCopyGuard.reset()
+            if activeTool != oldValue { finishPolyline() }
+            annotationSettings.select(activeTool)
+            toolbar.activeTool = activeTool
+            syncMagnifierView()
         }
     }
-    var style = AnnotationStyle()
+    var activeStyleTool: ToolKind? {
+        if isEditingText { return .text }
+        if let idx = selectedObjectIndex, doc.objects.indices.contains(idx) { return doc.objects[idx].sourceTool }
+        return activeTool
+    }
     var selectedObjectIndex: Int? {
         didSet {
             hoveredAnnotationHandle = nil
             if selectedObjectIndex != nil { syncStyleFromSelectedObject() }
+            else if oldValue != nil && !isEditingText { style = annotationSettings.value.style }
             updateToolbarLayout()
             needsDisplay = true
         }
@@ -232,9 +225,6 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     }
     var dragOp: DragOperation?
     var doubleClickCopyGuard = OverlayDoubleClickCopyGuard()
-    var didDragLeftMouse = false
-    var lastDragEnd: TimeInterval?
-    let hardwareCommandDown: () -> Bool
     var spacePressed = false
 
     // 文本输入框状态
@@ -250,30 +240,24 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     init(
         snapshot: ScreenSnapshot,
         regionDetector: RegionDetector,
-        initialColorIndex: Int,
-        initialLineWidth: CGFloat,
+        annotationSettings: AnnotationSettings,
         colorCopyFormat: ColorCopyFormat,
         showShortcutTips: Bool,
         lastHistorySelection: CGRect?,
-        pinHint: String,
-        hardwareCommandDown: @escaping () -> Bool = OverlayView.isHardwareCommandKeyDown
+        pinHint: String
     ) {
+        self.annotationSettings = annotationSettings
+        self.style = annotationSettings.value.style
         self.snapshot = snapshot
         self.regionDetector = regionDetector
         self.autoSnapEnabled = regionDetector.initialSnapMode != .off
-        self.hardwareCommandDown = hardwareCommandDown
         self.colorCopyFormat = colorCopyFormat
         self.showShortcutTips = showShortcutTips
         self.lastHistorySelection = lastHistorySelection
         super.init(frame: NSRect(origin: .zero, size: snapshot.screen.frame.size))
 
-        self.colorIndex = initialColorIndex
-        self.style.color = RGBAColor.presets[min(max(0, initialColorIndex), RGBAColor.presets.count - 1)]
-        let initW = min(ToolbarSubbarView.maxStroke, max(ToolbarSubbarView.minStroke, initialLineWidth.rounded()))
-        self.style.lineWidth = initW
-        self.style.fontSize = min(64.0, max(12.0, round(10.0 + initW * 3.0)))
-        self.style.mosaicBlockSize = min(36.0, max(5.0, round(4.0 + initW * 1.8)))
-        setupFloatingControls(initialColorIndex: initialColorIndex, initialLineWidth: initW, pinHint: pinHint)
+        toolbar.tools = annotationSettings.value.tools
+        setupFloatingControls(pinHint: pinHint)
     }
 
     @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
@@ -318,6 +302,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
                 skipIndex: editingExistingIndex, sampler: snapshot.sampler,
                 imageScale: snapshot.scaleFactor, clipRect: sel
             )
+            drawLastVertex(in: ctx)
             if isEditingText, editingTextOuterBox.width >= 4 {
                 AnnotationTextEditorChrome.drawLiveBackdrop(
                     outerBox: editingTextOuterBox, tail: editingTextTail, style: style, in: ctx
@@ -479,11 +464,9 @@ extension OverlayView {
             return
         }
 
-        toolbar.canUndo = doc.canUndo
-        toolbar.canRedo = doc.canRedo
+        toolbar.canUndo = polyline.isActive || doc.canUndo
+        toolbar.canRedo = !polyline.isActive && doc.canRedo
         toolbar.nextStepNumber = doc.nextStepNumber()
-        toolbar.textCapsule = style.textCapsule
-        toolbar.cornerRadiusPt = cornerRadiusPt
         let oldUndoLead = toolbar.leadingUndoWidth
         toolbar.refreshState()
         // 拖动过的工具栏以左缘定位：撤销 / 重做出现或收起时同步移动左缘，其余按钮不动
@@ -491,16 +474,8 @@ extension OverlayView {
             manualToolbarOrigin = NSPoint(x: m.x - (toolbar.leadingUndoWidth - oldUndoLead), y: m.y)
         }
 
-        let subbarTool = selectedObjectIndex.flatMap { doc.objects.indices.contains($0) ? doc.objects[$0].sourceTool : nil } ?? activeTool
-        subbar.activeTool = subbarTool
-        subbar.lineWidth = style.lineWidth
-        subbar.colorIndex = colorIndex
-        subbar.customColor = customPickedColor
+        subbar.syncStyle(style, tool: activeStyleTool)
         subbar.eyedropperActive = eyedropperActive
-        subbar.textCapsule = style.textCapsule
-        subbar.arrowStyle = style.arrowStyle
-        subbar.dashed = style.dashed
-        subbar.shapeStyle = style.shapeStyle
 
         guard let sel = selection, sel.width >= 6, sel.height >= 6 else {
             toolbar.isHidden = true
@@ -595,6 +570,7 @@ extension OverlayView {
     }
 
     func clearSelectionFromSibling() {
+        finishPolyline(cancel: true)
         cancelTextEditing()
         barcodeScanTask?.cancel(); barcodeScanTask = nil
         deactivateInPlaceTranslate()
@@ -612,8 +588,6 @@ extension OverlayView {
         saveMenu.isHidden = true
         caliperActive = false
         doubleClickCopyGuard.reset()
-        didDragLeftMouse = false
-        lastDragEnd = nil
         selection = nil
         lastMousePoint = nil
         syncMagnifierView()
@@ -630,25 +604,8 @@ extension OverlayView {
     /// 选中已有标注时将二级样式栏颜色、粗细、字号与胶囊状态同步至该对象，避免调大小时从旧工具值跳变
     func syncStyleFromSelectedObject() {
         guard let idx = selectedObjectIndex, doc.objects.indices.contains(idx) else { return }
-        let obj = doc.objects[idx]
-        style = obj.style
-        if case .text = obj.payload {
-            let inferredW = min(ToolbarSubbarView.maxStroke, max(ToolbarSubbarView.minStroke, ((obj.style.fontSize - 10.0) / 3.0).rounded()))
-            style.lineWidth = inferredW
-        }
-        if let presetIdx = RGBAColor.presets.firstIndex(of: obj.style.color) {
-            customPickedColor = nil
-            colorIndex = presetIdx
-        } else {
-            customPickedColor = obj.style.color
-        }
-        toolbar.lineWidth = style.lineWidth
-        toolbar.textCapsule = style.textCapsule
-        subbar.lineWidth = style.lineWidth
-        subbar.textCapsule = style.textCapsule
-        subbar.arrowStyle = style.arrowStyle
-        subbar.dashed = style.dashed
-        subbar.shapeStyle = style.shapeStyle
+        style = doc.objects[idx].style
+        subbar.syncStyle(style, tool: activeStyleTool)
     }
 
     private func repositionSubbar() {
@@ -658,7 +615,6 @@ extension OverlayView {
             return
         }
         let wasSubbarHidden = subbar.isHidden
-        subbar.refresh()
         subbar.isHidden = false
         let sf = snapshot.screen.frame
         let vf = snapshot.screen.visibleFrame

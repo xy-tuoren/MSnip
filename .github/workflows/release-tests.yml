@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # GitHub 托管 xcode-27 队列持续超时，待官方恢复后再加回。
+        # Xcode 27 在打包任务中执行同一套回归，避免重复申请打包运行机。
         os: [macos-26, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35

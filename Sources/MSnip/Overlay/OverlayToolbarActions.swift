@@ -22,61 +22,22 @@ extension OverlayView {
             }
             activeTool = tool
             updateToolbarLayout()
-        case .toggleTextCapsule:
-            toggleTextCapsuleMode()
-        case .selectArrowStyle(let arrowStyle):
-            style.arrowStyle = arrowStyle
-            subbar.arrowStyle = arrowStyle
-            if let idx = selectedObjectIndex, doc.objects.indices.contains(idx), case .arrow = doc.objects[idx].payload {
-                doc.modifyWithHistory(at: idx) { $0.style.arrowStyle = arrowStyle }
-            }
-            onArrowStyleChanged?(arrowStyle)
-            updateToolbarLayout(); needsDisplay = true
-        case .toggleDashed:
-            style.dashed.toggle()
-            subbar.dashed = style.dashed
-            if let idx = selectedObjectIndex, doc.objects.indices.contains(idx) {
-                switch doc.objects[idx].payload {
-                case .arrow, .line:
-                    doc.modifyWithHistory(at: idx) { $0.style.dashed = style.dashed }
-                default: break
-                }
-            }
-            updateToolbarLayout(); needsDisplay = true
-        case .selectShapeStyle(let shapeStyle):
-            style.shapeStyle = shapeStyle
-            subbar.shapeStyle = shapeStyle
-            if let idx = selectedObjectIndex, doc.objects.indices.contains(idx) {
-                switch doc.objects[idx].payload {
-                case .rect, .ellipse:
-                    doc.modifyWithHistory(at: idx) { $0.style.shapeStyle = shapeStyle }
-                default: break
-                }
-            }
-            updateToolbarLayout(); needsDisplay = true
-        case .selectColor(let idx):
-            eyedropperActive = false
-            customPickedColor = nil
-            colorIndex = idx
-            if !isEditingText, let selIdx = selectedObjectIndex {
-                doc.modifyWithHistory(at: selIdx) { $0.style.color = style.color }
-            }
-            applyTextFieldVisualStyle()
-            updateToolbarLayout()
-            onStyleChanged?(colorIndex, style.lineWidth)
-            needsDisplay = true
+        case .toggleTextCapsule, .selectArrowStyle, .togglePolyline, .toggleDashed, .selectShapeStyle, .selectColor, .selectStroke:
+            if case .selectColor = action { eyedropperActive = false }
+            applyStyleAction(action)
         case .toggleEyedropper:
             eyedropperActive.toggle()
             updateToolbarLayout()
-        case .selectStroke(let w):
-            applyAnnotationSize(w)
         case .undo:
+            if undoPolylineVertex() { return }
             selectedObjectIndex = nil
             if doc.undo() { updateToolbarLayout(); needsDisplay = true }
         case .redo:
+            if polyline.isActive { return }
             selectedObjectIndex = nil
             if doc.redo() { updateToolbarLayout(); needsDisplay = true }
         case .clearAnnotations:
+            finishPolyline(cancel: true)
             selectedObjectIndex = nil
             doc.clearAll()
             updateToolbarLayout()
@@ -173,23 +134,13 @@ extension OverlayView {
         updateToolbarLayout()
     }
 
-    func toggleTextCapsuleMode() {
-        style.textCapsule.toggle()
-        toolbar.textCapsule = style.textCapsule
-        subbar.textCapsule = style.textCapsule
+    func applyStyleAction(_ action: ToolbarView.Action) {
+        if case .togglePolyline = action { finishPolyline() }
+        annotationSettings.apply(action, for: activeStyleTool, style: &style, document: &doc,
+                                 selected: isEditingText ? nil : selectedObjectIndex)
+        if polyline.isActive { draftAnnotation = polyline.annotation(style: style) }
         applyTextFieldVisualStyle()
-        if !isEditingText, let idx = selectedObjectIndex, case .text(let origin, let content, _, let tail) = doc.objects[idx].payload {
-            let newCap = !doc.objects[idx].style.textCapsule
-            style.textCapsule = newCap
-            toolbar.textCapsule = newCap
-            subbar.textCapsule = newCap
-            let sz = AnnotationRenderer.measureText(content, fontSize: doc.objects[idx].style.fontSize, capsule: newCap)
-            doc.modifyWithHistory(at: idx) {
-                $0.style.textCapsule = newCap
-                $0.payload = .text(origin: origin, content: content, measuredSize: sz, tail: tail)
-            }
-        }
-        onCapsuleChanged?(style.textCapsule)
+        subbar.syncStyle(style, tool: activeStyleTool)
         needsDisplay = true
     }
 
@@ -215,7 +166,7 @@ extension OverlayView {
     func setRecordingMode(_ enabled: Bool, notifySiblings: Bool) {
         commitTextEditing()
         if enabled {
-                deactivateInPlaceTranslate()
+            deactivateInPlaceTranslate()
             eyedropperActive = false
             activeTool = nil
             selectedObjectIndex = nil
@@ -309,9 +260,7 @@ enum OverlaySideSliderMode: Equatable {
 }
 
 extension OverlayView {
-    func setupFloatingControls(initialColorIndex: Int, initialLineWidth: CGFloat, pinHint: String) {
-        toolbar.colorIndex = initialColorIndex
-        toolbar.lineWidth = initialLineWidth
+    func setupFloatingControls(pinHint: String) {
         toolbar.pinHint = pinHint
         toolbar.isHidden = true
         toolbar.onAction = { [weak self] action in self?.handleToolbarAction(action) }
@@ -320,8 +269,7 @@ extension OverlayView {
             self?.repositionToolbarPanels(duringDrag: true)
         }
 
-        subbar.colorIndex = initialColorIndex
-        subbar.lineWidth = initialLineWidth
+        subbar.syncStyle(style, tool: nil)
         subbar.isHidden = true
         subbar.onAction = { [weak self] action in self?.handleToolbarAction(action) }
 
@@ -382,7 +330,7 @@ extension OverlayView {
         watermarkPanel.onTextChanged = { [weak self] txt in
             guard let self else { return }
             self.watermarkConfig.text = txt
-            if self.activeWatermarkStyle == .none && !txt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if self.activeWatermarkStyle == .none && !txt.trimmed.isEmpty {
                 self.activeWatermarkStyle = self.watermarkConfig.preferredStyle
                 self.watermarkPanel.activeStyle = self.activeWatermarkStyle
             }

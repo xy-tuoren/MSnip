@@ -20,6 +20,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     var historySubmenu: NSMenu?
     var renderedHistoryMenuIDs: [UUID] = []
     var config: AppConfig
+    let annotationSettings: AnnotationSettings
     let hotKeyManager = HotKeyManager()
     lazy var historyRing = CaptureHistoryRing(maxCount: config.captureHistoryLimit) { [weak self] in
         guard let self else { return }
@@ -84,7 +85,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
     init(config: AppConfig = .load()) {
         self.config = config
+        annotationSettings = AnnotationSettings(config.annotations)
         super.init()
+        pinManager.annotationSettings = annotationSettings
+        annotationSettings.onChange = { [weak self] value in
+            self?.config.annotations = value
+            self?.config.scheduleSave()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -123,9 +130,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             }
         )
         SmartClipboardProjectionManager.shared.isAdaptiveEnabled = config.terminalPasteAdaptEnabled
+        SmartClipboardProjectionManager.shared.filenameTemplate = config.filenameTemplate
         ToastHUD.configuredDurationSeconds = config.toastDurationSeconds
         pinManager.defaultGlowStrength = config.pinGlowStrength
         setupMainMenu()
+        ExternalCopyGuard.install()
         setupStatusBar()
         setupCallbacks()
         setupShelfAndRemoteIPC()
@@ -146,7 +155,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
                 }
             }
             pendingLaunchSettingsWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.28, execute: work)
+            DispatchQueue.mainAfter(0.28, execute: work)
         }
         NotificationCenter.default.addObserver(forName: .msnipOpenTranslationSettings, object: nil, queue: .main) { [weak self] _ in
             runOnMain { [weak self] in self?.openTranslationSettings() }
@@ -170,14 +179,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
                         if self.settingsSlot.loaded?.isRecordingHotKey != true {
                             self.hotKeyManager.apply(config: self.config)
                         }
-                        self.selectionBubbleController.syncEnabled(self.config.selectionBubbleEnabled)
+                        self.syncSelectionBubble()
                         self.rebuildMenu()
                         self.settingsSlot.loaded?.refreshPermissionsRows()
                         self.settingsSlot.loaded?.refreshOCRAndLatexUI()
                     }
                 }
                 self.axRefreshWorkItem = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+                DispatchQueue.mainAfter(0.15, execute: work)
             }
         }
         setupSelectionBubble()
@@ -366,16 +375,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             self.activeSession = session
             if !self.config.autoAddScreenshotsToShelf { session.manualShelf = self.shelfController }
 
-            session.onStyleUpdated = { [weak self] cIdx, width in
-                guard let self else { return }
-                self.config.defaultColorIndex = cIdx; self.config.defaultLineWidth = width; self.config.scheduleSave()
-            }
-            session.onCapsuleUpdated = { [weak self] cap in
-                guard let self else { return }; self.config.defaultTextCapsule = cap; self.config.scheduleSave()
-            }
-            session.onArrowStyleUpdated = { [weak self] st in
-                guard let self else { return }; self.config.defaultArrowStyle = st; self.config.scheduleSave()
-            }
             session.onPrefsUpdated = { [weak self] fmt, showTips in
                 guard let self else { return }
                 self.config.colorCopyFormat = fmt; self.config.showShortcutTips = showTips; self.config.scheduleSave()
@@ -414,12 +413,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             session.start(
                 snapshots: snapshots,
                 regionDetector: regionDetector,
-                colorIndex: self.config.defaultColorIndex,
-                lineWidth: self.config.defaultLineWidth,
+                annotationSettings: self.annotationSettings,
                 colorCopyFormat: self.config.colorCopyFormat,
                 showShortcutTips: self.config.showShortcutTips,
-                textCapsule: self.config.defaultTextCapsule,
-                arrowStyle: self.config.defaultArrowStyle,
                 pinHint: pinCombo?.displayString ?? "",
                 saveFolderOptions: ClipboardAndSave.quickSaveFolders(
                     preferred: self.config.lastSaveDirectory,

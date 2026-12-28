@@ -1,14 +1,18 @@
 import CoreGraphics
 import Foundation
 
-/// 空选区与无法读取选区的含义不同。只有后者可以尝试剪贴板。
+/// 明确的空选区和应用未提供选区不同。前者不能尝试菜单拷贝，遇到受保护内容立即停止。
 public enum SelectionReading: Equatable, Sendable {
     case text(String, range: NSRange? = nil, bounds: CGRect? = nil)
     case empty, unavailable, blocked
 }
 
 public enum SelectionBubbleStep: Equatable, Sendable {
-    case show, retry, fallback, stop
+    case show, retry, stop
+    /// 终端程序自行高亮并复制，绝不能按拷贝菜单或发送按键。
+    case readTerminalCopy
+    /// 仅限用户明确开启的应用，且重试后仍未提供原生选区。
+    case copyFromMenu
 }
 
 extension SelectionGestureFilter {
@@ -71,25 +75,46 @@ extension SelectionGestureFilter {
         }
         return nil
     }
+}
 
-    public static func bubbleStep(
-        before: SelectionReading, after: SelectionReading, clickCount: Int, differentElement: Bool, final: Bool
-    ) -> SelectionBubbleStep {
+/// 一次松手后的检查。普通应用默认只读选区，终端可额外核对自行复制的内容。
+public struct SelectionBubbleInspection {
+    public static let finalDelayMS = 245
+    public static let delaysMS = [40, 120, finalDelayMS]
+    private let before: SelectionReading
+    private let clickCount: Int
+    public private(set) var canReadTerminalCopy: Bool
+    private var missingSelection = true
+
+    public init(before: SelectionReading, clickCount: Int, canReadTerminalCopy: Bool) {
+        self.before = before
+        self.clickCount = clickCount
+        self.canReadTerminalCopy = canReadTerminalCopy
+        if case .text = before { missingSelection = false }
+    }
+
+    public mutating func step(_ after: SelectionReading, differentElement: Bool, final: Bool,
+                              menuCopyAllowed: Bool = false) -> SelectionBubbleStep {
         guard before != .blocked else { return .stop }
         switch after {
         case .blocked: return .stop
-        case .empty: return final ? .stop : .retry
-        case .unavailable: return final ? .fallback : .retry
+        case .empty, .unavailable:
+            if after == .empty { missingSelection = false }
+            guard final else { return .retry }
+            if missingSelection && menuCopyAllowed { return .copyFromMenu }
+            return canReadTerminalCopy ? .readTerminalCopy : .stop
         case .text(let text, let range, let bounds):
-            guard isValidBubbleSelection(text) else { return .stop }
+            // 旧选区随后消失时，也不能把别处写入的剪贴板当成新选区。
+            canReadTerminalCopy = false
+            missingSelection = false
+            guard SelectionGestureFilter.isValidBubbleSelection(text) else { return .stop }
             guard clickCount < 2, !differentElement,
                   case .text(let old, let oldRange, let oldBounds) = before, old == text else { return .show }
             if let range, let oldRange {
                 if range != oldRange { return .show }
-            } else if didWindowGeometryChange(before: oldBounds, after: bounds) {
+            } else if SelectionGestureFilter.didWindowGeometryChange(before: oldBounds, after: bounds) {
                 return .show
             }
-            // 松手首帧应用可能还没有更新选区。重试仍是原处的原文时，复制也只会得到旧选区。
             return final ? .stop : .retry
         }
     }
@@ -110,64 +135,52 @@ public enum SelectionBubblePlacementMode: String, CaseIterable, Codable, Equatab
 
 /// 坐标均为 AppKit 全局屏幕点（左下角原点）。位置（上方/下方）与形态（完整条/收起小图标）正交组合。
 public enum SelectionBubblePlacement {
+    public static let singleSize = CGSize(width: 26, height: 26)
+
+    /// 只按直接显示的完整工具条计算一次避让与贴边，折叠和展开都使用这个矩形。
     public static func frame(
         near cursor: CGPoint,
         screenVisibleFrame vf: CGRect,
-        bubbleSize size: CGSize = CGSize(width: 24, height: 24),
+        bubbleSize size: CGSize = singleSize,
         margin: CGFloat = 8,
         selection: CGRect? = nil,
-        mode: SelectionBubblePlacementMode = .above,
-        compact: Bool = false
+        mode: SelectionBubblePlacementMode = .above
     ) -> CGRect {
         let screen = vf.insetBy(dx: margin, dy: margin)
-        let wide = !compact && size.width > 40
-        var x = wide ? cursor.x - size.width * 0.5 : cursor.x + 8
-        if !wide && x + size.width > screen.maxX { x = cursor.x - 8 - size.width }
-
-        var y: CGFloat
-        if mode == .above {
-            y = cursor.y + (wide ? 10 : 6)
-            if y + size.height > screen.maxY { y = cursor.y - (wide ? 12 : 8) - size.height }
-        } else {
-            y = cursor.y - (wide ? 12 : 8) - size.height
-            if y < screen.minY { y = cursor.y + (wide ? 10 : 6) }
-        }
+        var x = cursor.x - size.width * 0.5
+        let top = cursor.y + 10, bottom = cursor.y - 12 - size.height
+        var y = mode == .above
+            ? (top + size.height <= screen.maxY ? top : bottom)
+            : (bottom >= screen.minY ? bottom : top)
 
         if let selection, !selection.isEmpty, !selection.isInfinite,
            selection.insetBy(dx: -20, dy: -20).contains(cursor) {
-            let preferBelow = (mode == .below) || (selection.height > 32 && cursor.y < selection.midY)
-            if compact && selection.height > 32 {
-                // 多行选区收起为小图标时紧贴松手光标一侧，不跳去段落另一端
-                let belowCursor = cursor.y - 8 - size.height
-                let aboveCursor = cursor.y + 6
-                if preferBelow {
-                    y = belowCursor >= screen.minY ? belowCursor : min(screen.maxY - size.height, aboveCursor)
-                } else {
-                    y = aboveCursor + size.height <= screen.maxY ? aboveCursor : max(screen.minY, belowCursor)
-                }
+            let preferBelow = mode == .below || (selection.height > 32 && cursor.y < selection.midY)
+            let above = max(cursor.y, selection.maxY) + 6
+            let below = min(cursor.y, selection.minY) - size.height - 6
+            if below >= screen.minY && (preferBelow || above + size.height > screen.maxY) {
+                y = below
+            } else if above + size.height <= screen.maxY {
+                y = above
             } else {
-                let above = max(cursor.y, selection.maxY) + 6
-                let below = min(cursor.y, selection.minY) - size.height - 6
-                if preferBelow {
-                    if below >= screen.minY {
-                        y = below
-                    } else if above + size.height <= screen.maxY {
-                        y = above
-                    } else if !compact {
-                        placeBeside(selection, cursor: cursor, size: size, screen: screen, x: &x)
-                    }
-                } else if above + size.height <= screen.maxY {
-                    y = above
-                } else if below >= screen.minY {
-                    y = below
-                } else if !compact {
-                    placeBeside(selection, cursor: cursor, size: size, screen: screen, x: &x)
-                }
+                placeBeside(selection, cursor: cursor, size: size, screen: screen, x: &x)
             }
         }
         x = max(screen.minX, min(x, screen.maxX - size.width))
         y = max(screen.minY, min(y, screen.maxY - size.height))
         return CGRect(x: round(x), y: round(y), width: size.width, height: size.height)
+    }
+
+    public static func compactFrame(in bar: CGRect) -> CGRect {
+        CGRect(x: bar.midX - singleSize.width / 2, y: bar.midY - singleSize.height / 2,
+               width: singleSize.width, height: singleSize.height)
+    }
+
+    /// 两项中次项为复制时，外框最多再移 23.5pt。贴边优先向屏内展开，侧移避让时则远离选区。
+    public static func expandsLeft(_ bar: CGRect, near cursor: CGPoint, screen: CGRect) -> Bool {
+        if bar.maxX + 32 > screen.maxX { return true }
+        if bar.minX - 32 < screen.minX { return false }
+        return bar.maxX < cursor.x || (bar.minX <= cursor.x && bar.midX > screen.midX)
     }
 
     private static func placeBeside(_ selection: CGRect, cursor: CGPoint, size: CGSize, screen: CGRect, x: inout CGFloat) {
@@ -183,34 +196,26 @@ public enum SelectionBubblePlacement {
     /// 小图标展开时的重排策略：将收起态展示的首图标（最匹配的上下文动作或顺位第一）留在中央，
     /// 其余动作按优先级由近及远交替铺向左右两侧；上下文注入动作保持连续聚集在中央，不拆分分隔线。
     public static func centeredExpansionOrder(
-        for actions: [SelectionResolvedAction]
+        for actions: [SelectionResolvedAction], expandingLeft: Bool = false
     ) -> (actions: [SelectionResolvedAction], primaryIndex: Int) {
         let count = actions.count
         guard count > 1 else { return (actions, 0) }
+        // 两项时把复制组留在屏幕空间充足的一侧。复制本身为首项时，多出的按钮放左边。
+        let copy = count.isMultiple(of: 2) ? actions.firstIndex(of: .standard(.copy)) : nil
+        let mirrored = copy == 0 || (count == 2 && copy == 1 && expandingLeft)
+        let leftCount = mirrored ? count / 2 : (count - 1) / 2
         var out: [SelectionResolvedAction] = []
         out.reserveCapacity(count)
-        let leftCount = (count - 1) / 2
-        var i = leftCount * 2
-        while i >= 2 { out.append(actions[i]); i -= 2 }
-        out.append(actions[0])
-        var j = 1
-        while j < count { out.append(actions[j]); j += 2 }
+        for i in actions.indices {
+            let offset = mirrored ? leftCount - i : i - leftCount
+            let index = offset > 0 ? offset * 2 - 1 : -offset * 2
+            out.append(actions[index])
+        }
+        // 偶数项时把带箭头的复制放在按钮较少的一侧，减少中央按钮两边的宽差。
+        if let copy, count > 2, !copy.isMultiple(of: 2) {
+            let distance = (copy + 1) / 2
+            out.swapAt(max(0, leftCount - distance), leftCount + distance)
+        }
         return (out, leftCount)
-    }
-
-    /// 小图标悬停展开为完整动作条时的落点：将居中主图标（`anchorOffsetX`，默认条宽中点）精准对齐原小标中心，
-    /// 向左右两边展开；贴近屏幕左右边时自动内收并始终覆盖原小标以防鼠标脱焦。
-    public static func expandedFrame(
-        fromDot dotFrame: CGRect,
-        barSize: CGSize,
-        anchorOffsetX: CGFloat? = nil,
-        screenVisibleFrame vf: CGRect,
-        margin: CGFloat = 8
-    ) -> CGRect {
-        let screen = vf.insetBy(dx: margin, dy: margin)
-        let anchorX = anchorOffsetX ?? (barSize.width * 0.5)
-        let x = max(screen.minX, min(dotFrame.midX - anchorX, screen.maxX - barSize.width))
-        let y = max(screen.minY, min(dotFrame.midY - barSize.height * 0.5, screen.maxY - barSize.height))
-        return CGRect(x: round(x), y: round(y), width: barSize.width, height: barSize.height)
     }
 }

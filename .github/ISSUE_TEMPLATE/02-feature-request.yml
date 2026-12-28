@@ -1,0 +1,23 @@
+name: 功能建议 / Feature Request
+description: 提出新功能或改进现有体验。Suggest a new feature or an improvement.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先[搜索已有建议](https://github.com/xy-tuoren/MSnip/issues?q=is%3Aissue)，每条只提一个想法。
+
+        Please [search existing issues](https://github.com/xy-tuoren/MSnip/issues?q=is%3Aissue) and submit one idea at a time.
+
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: 建议内容 / Feature request
+      description: |
+        你想在什么场景下使用这个功能？目前哪里不方便？希望怎样改进？可以附上参考截图、录屏或链接。
+        What are you trying to do, what gets in the way, and what would help? Screenshots, recordings, and links are welcome.
+      placeholder: |
+        例如，写代码时我常把参考图贴在右上角，但容易误拖。希望能在右键菜单里锁定贴图位置。
+        For example, I often move a pinned reference image by accident while coding. I'd like to lock its position from the context menu.
+    validations:
+      required: true

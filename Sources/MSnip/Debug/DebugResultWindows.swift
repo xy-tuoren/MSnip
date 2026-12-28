@@ -26,6 +26,133 @@ extension DebugSettingsSnapshot {
         return failures
     }
 
+    static func auditSelectionControl(_ c: TextTranslateWindowController, to dir: URL, suffix: String) -> [String] {
+        let suite = "MSnip.selection.audit." + UUID().uuidString
+        guard let prefs = UserDefaults(suiteName: suite), let rule = SelectionAppRule("test.chat", defaults: prefs),
+              let panel = c.window, let root = panel.contentView else { return ["Selection control unavailable"] }
+        let size = panel.frame.size
+        defer {
+            prefs.removePersistentDomain(forName: suite)
+            c.resetSelectionControl()
+            c.canEnableSelection = nil
+            c.relayoutContent()
+            panel.setContentSize(size)
+        }
+        c.needsAccessibilityBanner = false
+        c.canEnableSelection = { true }
+        let icon = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.MobileSMS")
+            .map { NSWorkspace.shared.icon(forFile: $0.path) }
+        func makeControl(name: String = "Messages", showIcon: Bool = true) -> SelectionAppControl {
+            c.resetSelectionControl()
+            let control = SelectionAppControl(owner: c, rule: rule, name: name, icon: showIcon ? icon : nil)
+            c.selectionControl = control
+            c.relayoutContent(autoAdjustHeight: true)
+            return control
+        }
+        var failures: [String] = []
+        let first = makeControl()
+        panel.setContentSize(panel.minSize)
+        for dark in [false, true] {
+            c.applyWindowTheme(dark: dark)
+            c.relayoutContent()
+            writePNG(root, named: "\(suffix)-selection-offer-\(dark ? "dark" : "light")", to: dir, background: ResultTheme.canvasBg)
+        }
+        failures += checkRow(first.banner.subviews, "Selection offer")
+        failures += GeekAccessibility.audit(in: first.banner)
+        if !first.toggle.title.contains("Messages") || first.toggle.style != .primary || !first.toggle.isPrimaryAccent
+            || !first.toggle.usesMonochromePill || first.toggle.frame.height < 30 || first.toggle.fontSize < 12
+            || first.dismiss.accessibilityLabel() != L("不再提示") || !first.dismiss.title.isEmpty {
+            failures.append("Selection offer needs a prominent app-specific button and a named close icon")
+        }
+        if MSnipL10n.language != .english && first.banner.frame.height > 70 {
+            failures.append("Short Chinese selection prompt no longer fits two lines")
+        }
+        guard let single = c.resultCards.first else { return failures + ["No result card for selection prompt"] }
+        single.layoutCard()
+        if first.banner.superview !== single || !single.bounds.contains(first.banner.frame)
+            || first.banner.frame.intersects(single.scrollView.frame) {
+            failures.append("Selection offer is detached from the result or overlaps its text")
+        }
+        if rule.enabled || !first.toggle.accessibilityPerformPress() || !rule.enabled {
+            failures.append("Selection offer did not wait for consent")
+        }
+        writePNG(root, named: "\(suffix)-selection-undo", to: dir, background: ResultTheme.canvasBg)
+        failures += checkRow(first.banner.subviews, "Selection undo")
+        if first.banner.isHidden || first.banner.superview !== root || first.banner.frame.height > 32
+            || first.toggle.usesMonochromePill || first.toggle.isPrimaryAccent || first.toggle.title != L("撤销")
+            || single.selectionInset != 0 || first.banner.frame.intersects(c.resultsScrollView.frame) {
+            failures.append("Selection confirmation needs a single line with immediate undo")
+        }
+        if !first.toggle.activate() || rule.enabled { failures.append("Could not undo enhanced selection") }
+        let next = makeControl()
+        failures += checkRow([next.manage, c.hintLabel, c.pasteBackBtn, c.copyBtn], "Selection footer")
+        writePNG(root, named: "\(suffix)-selection-footer", to: dir, background: ResultTheme.canvasBg)
+        if !next.manage.title.contains("Messages") {
+            failures.append("Missing source app in selection footer")
+        }
+        c.showTemporaryHint(c.selectedMode.copiedHint)
+        failures += checkRow([next.manage, c.hintLabel, c.pasteBackBtn, c.copyBtn], "Selection footer with copy feedback")
+        if c.hintLabel.isHidden { failures.append("Selection footer hid copy confirmation") }
+        c.copyFeedbackWork?.cancel()
+        c.copyFeedbackWork = nil
+        c.syncControlsFromState()
+        c.relayoutContent()
+        if !next.banner.isHidden || !next.manage.activate() || !next.dismiss.accessibilityPerformPress() || rule.enabled {
+            failures.append("Repeated offer or dismiss granted permission")
+        }
+        if !next.manage.activate() || !next.toggle.activate() || !next.dismiss.activate() || !rule.enabled {
+            failures.append("Closing the confirmation should preserve the app choice")
+        }
+        let enabled = makeControl(showIcon: false)
+        failures += checkRow([enabled.manage, c.hintLabel, c.pasteBackBtn, c.copyBtn], "Enabled selection footer")
+        writePNG(root, named: "\(suffix)-selection-enabled", to: dir, background: ResultTheme.canvasBg)
+        if !enabled.banner.isHidden || !enabled.manage.isToggledOn || !enabled.manage.accessibilityPerformPress() {
+            failures.append("Enabled app needs a working management entry without another offer")
+        }
+        failures += checkRow(enabled.banner.subviews, "Selection management without icon")
+        if enabled.toggle.isPrimaryAccent || !enabled.toggle.accessibilityPerformPress() || rule.enabled {
+            failures.append("Could not turn off enhanced selection from footer")
+        }
+        let longName = "Example Application for Collaborative Document Editing and Review"
+        let long = makeControl(name: longName)
+        failures += checkRow([long.manage, c.hintLabel, c.pasteBackBtn, c.copyBtn], "Long app name in selection footer")
+        if !long.manage.accessibilityPerformPress() { failures.append("Could not reopen selection offer") }
+        for width in [panel.minSize.width, 760, panel.minSize.width] {
+            panel.setContentSize(NSSize(width: width, height: panel.minSize.height))
+            c.relayoutContent()
+            failures += checkRow(long.banner.subviews, "Selection offer with long app name")
+            let labels = long.banner.subviews.compactMap { $0 as? NSTextField }.filter { !$0.isHidden }
+            if !long.toggle.title.contains(longName) && !labels.contains(where: { $0.stringValue.contains(longName) }) {
+                failures.append("Missing source app in selection offer")
+            }
+            for label in labels {
+                let area = NSRect(x: 0, y: 0, width: label.bounds.width, height: .greatestFiniteMagnitude)
+                if let needed = label.cell?.cellSize(forBounds: area).height, needed > label.bounds.height + 1 {
+                    failures.append("Selection offer clips a wrapped label")
+                }
+            }
+        }
+        writePNG(root, named: "\(suffix)-selection-long-name", to: dir, background: ResultTheme.canvasBg)
+        c.canEnableSelection = { false }
+        if !long.toggle.activate() || rule.enabled || c.selectionControl != nil {
+            failures.append("Selection allowed despite disabled global toolbar")
+        }
+        prefs.removePersistentDomain(forName: suite)
+        c.canEnableSelection = { true }
+        let declined = makeControl(name: "Chat", showIcon: false)
+        guard let space = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                           windowNumber: 0, context: nil, characters: " ", charactersIgnoringModifiers: " ",
+                                           isARepeat: false, keyCode: 49) else { return failures + ["No key event"] }
+        declined.dismiss.keyDown(with: space)
+        if !declined.banner.isHidden || rule.enabled || rule.takeSuggestion() {
+            failures.append("Dismissing the first suggestion should leave it off and suppress repeat prompts")
+        }
+        if declined.manage.isHidden || !c.hintLabel.isHidden {
+            failures.append("Collapsed selection prompt should occupy the left footer on its own")
+        }
+        return failures
+    }
+
     static func auditNarrowOCR(_ controller: OCRResultController, to dir: URL, suffix: String) -> [String] {
         guard let panel = controller.window, let root = panel.contentView else { return ["OCR unavailable"] }
         panel.delegate = nil

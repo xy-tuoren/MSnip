@@ -23,7 +23,8 @@ enum ResultTheme {
             (MSnipUITheme.inkSecondary,     0xA6B1C3FF), // 7 inkSecondary
             (MSnipUITheme.rgba(0x657287FF), 0x92A0B5FF), // 8 inkMuted
             (MSnipUITheme.accent,           0x4A9CFFFF), // 9 accent
-            (MSnipUITheme.rgba(0x168D64FF), 0x59CBA1FF)  // 10 success
+            (MSnipUITheme.rgba(0x168D64FF), 0x59CBA1FF), // 10 success
+            (MSnipUITheme.rgba(0x0E59B6FF), 0x87C1FFFF)  // 11 secondaryActionInk
         ]
         return pairs.map { light, hex in
             let dark = MSnipUITheme.rgba(hex)
@@ -42,6 +43,7 @@ enum ResultTheme {
     static var inkMuted: NSColor { palette[8] }
     static var accent: NSColor { palette[9] }
     static var success: NSColor { palette[10] }
+    static var secondaryActionInk: NSColor { palette[11] }
     static var cardSolid: NSColor { MSnipUITheme.cardSolid }
     static var borderStrong: NSColor { MSnipUITheme.borderStrong }
     static var text: NSColor { MSnipUITheme.resultText }
@@ -153,7 +155,7 @@ struct ResultPaneLayout {
     }
 }
 
-/// 设置和预览共用。窗口之间换焦点不触发关窗，只在应用离开前台且稳定后复核。
+/// 设置、预览和划词翻译共用。窗口之间换焦点不触发关窗，只在应用离开前台且稳定后复核。
 @MainActor
 final class AppSwitchAutoClose {
     nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
@@ -181,7 +183,7 @@ final class AppSwitchAutoClose {
                 window.close()
             }
             pending = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+            DispatchQueue.mainAfter(0.15, execute: work)
         }
     }
 

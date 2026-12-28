@@ -1,6 +1,62 @@
 import CoreGraphics
 import Foundation
 
+/// 只记录单击确认的点。光标段仅供预览，双击的第二次按下不会提交重复端点。
+public struct PolylineDraft {
+    private var points: [CGPoint] = []
+    private var tool: ToolKind = .line
+    private var id = UUID()
+    public init() {}
+    public var isActive: Bool { !points.isEmpty }
+    public var lastVertex: CGPoint? { points.last }
+
+    public mutating func begin(tool: ToolKind, at point: CGPoint) {
+        guard tool == .line || tool == .arrow else { return }
+        self.tool = tool
+        id = UUID()
+        points = [point]
+    }
+
+    public mutating func cancel() { points = [] }
+    public mutating func undoVertex() { _ = points.popLast() }
+
+    private func endpoint(_ cursor: CGPoint, shift: Bool, within limit: CGRect) -> CGPoint? {
+        guard let last = points.last else { return nil }
+        var p = shift ? Geometry.angleSnappedEnd(from: last, to: cursor) : cursor
+        // 约束方向后沿该射线截到画布边界，不能分别截断 x / y 破坏 45 度。
+        if shift {
+            // cos(π/2) 并非精确零。起点贴边时不能用这个误差计算交点。
+            let dx = abs(p.x - last.x) < 1e-8 ? 0 : p.x - last.x
+            let dy = abs(p.y - last.y) < 1e-8 ? 0 : p.y - last.y
+            var t: CGFloat = 1
+            if dx != 0 { t = min(t, ((dx < 0 ? limit.minX : limit.maxX) - last.x) / dx) }
+            if dy != 0 { t = min(t, ((dy < 0 ? limit.minY : limit.maxY) - last.y) / dy) }
+            p = CGPoint(x: last.x + t * dx, y: last.y + t * dy)
+        }
+        p.x = min(limit.maxX, max(limit.minX, p.x))
+        p.y = min(limit.maxY, max(limit.minY, p.y))
+        return hypot(p.x - last.x, p.y - last.y) >= 2 ? p : nil
+    }
+
+    public mutating func add(_ p: CGPoint, shift: Bool, within limit: CGRect) {
+        if let next = endpoint(p, shift: shift, within: limit) { points.append(next) }
+    }
+
+    public func annotation(style: AnnotationStyle, preview: CGPoint? = nil, shift: Bool = false,
+                           within limit: CGRect = .infinite) -> Annotation? {
+        guard let start = points.first, let last = points.last else { return nil }
+        let next = preview.flatMap { endpoint($0, shift: shift, within: limit) }
+        guard points.count > 1 || next != nil else { return nil }
+        let anchors = Array(points[1..<(points.count - (next == nil ? 1 : 0))])
+        var style = style
+        style.polyline = true
+        let payload: AnnotationPayload = tool == .arrow
+            ? .arrow(from: start, to: next ?? last, anchors: anchors)
+            : .line(from: start, to: next ?? last, anchors: anchors)
+        return Annotation(id: id, payload: payload, style: style)
+    }
+}
+
 // MARK: - 标注控制柄与二次编辑核心几何
 
 /// 选中标注对象的可拖拽控制柄类型（支持八向框体/四边拖拽、箭头/直线双端点与曲线锚点、步骤徽章半径与尾针、文字/笔迹四角缩放）
@@ -149,8 +205,8 @@ public extension Annotation {
             for (i, pt) in anchors.enumerated() {
                 list.append(AnnotationHandlePoint(handle: .curveAnchor(i), point: pt))
             }
-            if anchors.count < AnnotationCurve.maxAnchors {
-                let segs = AnnotationCurve.segments(from: a, to: b, anchors: anchors)
+            if style.polyline || anchors.count < AnnotationCurve.maxAnchors {
+                let segs = AnnotationCurve.segments(from: a, to: b, anchors: anchors, angular: style.polyline)
                 for (i, seg) in segs.enumerated() where hypot(seg.p3.x - seg.p0.x, seg.p3.y - seg.p0.y) >= AnnotationCurve.minInsertSegmentLength {
                     list.append(AnnotationHandlePoint(handle: .curveInsert(i), point: AnnotationCurve.midpoint(of: seg)))
                 }
@@ -292,7 +348,7 @@ public extension Annotation {
                 if deg < 0 { deg += 360 }
                 return "\(len) px · \(deg)°"
             }
-            let len = Int(AnnotationCurve.arcLength(of: AnnotationCurve.polyline(from: a, to: b, anchors: anchors)).rounded())
+            let len = Int(AnnotationCurve.arcLength(of: AnnotationCurve.polyline(from: a, to: b, anchors: anchors, angular: style.polyline)).rounded())
             return "\(len) px"
         case .pen, .highlighter:
             guard let r = handleBox else { return nil }
@@ -355,7 +411,8 @@ public extension Annotation {
             out.style.lineWidth = min(18.0, max(1.0, rawLineW))
             return out
         }
-        out.payload = resizedPayload(from: initial.payload, handle: handle, to: target, shift: shift, minBoxSize: minBoxSize)
+        out.payload = resizedPayload(from: initial.payload, handle: handle, to: target, shift: shift,
+                                     minBoxSize: minBoxSize, angular: initial.style.polyline)
         return out
     }
 
@@ -402,6 +459,34 @@ public extension Annotation {
         return Annotation(payload: payload, style: style)
     }
 
+    /// 画笔与荧光笔接着画到 `point`，间隔不足 2 点时保持原样。不是笔迹时返回 nil，由调用方重建草稿。
+    func extendingStroke(from start: CGPoint, to point: CGPoint, shift: Bool) -> Annotation? {
+        var points: [CGPoint], out = self
+        let isPen: Bool
+        switch payload {
+        case .pen(let existing): (points, isPen) = (existing, true)
+        case .highlighter(let existing): (points, isPen) = (existing, false)
+        default: return nil
+        }
+        if shift, !isPen {
+            points = [start, Geometry.angleSnappedEnd(from: start, to: point)]
+        } else if let last = points.last, hypot(point.x - last.x, point.y - last.y) >= 2.0 {
+            points.append(point)
+        }
+        out.payload = isPen ? .pen(points: points) : .highlighter(points: points)
+        return out
+    }
+
+    /// 拖动整件标注。按住 Shift 只沿位移较大的方向移动，`limit` 内始终留有可抓回的部分。
+    func moved(from start: CGPoint, to point: CGPoint, shift: Bool, within limit: CGRect?) -> Annotation {
+        var dx = point.x - start.x, dy = point.y - start.y
+        if shift { if abs(dy) > abs(dx) { dx = 0 } else { dy = 0 } }
+        let delta = limit.map { clampedTranslationDelta(dx: dx, dy: dy, within: $0) } ?? CGPoint(x: dx, y: dy)
+        var out = self
+        out.translate(dx: delta.x, dy: delta.y)
+        return out
+    }
+
     /// 移除文字标注的引导线指针（双击指针端点时退回普通文字标注）
     func removingTextTail() -> Annotation? {
         guard case .text(let o, let c, let sz, let tail) = payload, tail != nil else { return nil }
@@ -433,7 +518,8 @@ public extension Annotation {
         handle: AnnotationHandle,
         to target: CGPoint,
         shift: Bool = false,
-        minBoxSize: CGFloat = 6.0
+        minBoxSize: CGFloat = 6.0,
+        angular: Bool = false
     ) -> AnnotationPayload {
         switch initial {
         case .rect(let r):
@@ -447,10 +533,10 @@ public extension Annotation {
         case .spotlight(let r):
             return .spotlight(resizeBox(r, handle: handle, to: target, shift: shift, minSize: minBoxSize))
         case .arrow(let a, let b, let anchors):
-            let updated = editCurve(from: a, to: b, anchors: anchors, handle: handle, to: target, shift: shift)
+            let updated = editCurve(from: a, to: b, anchors: anchors, handle: handle, to: target, shift: shift, angular: angular)
             return .arrow(from: updated.from, to: updated.to, anchors: updated.anchors)
         case .line(let a, let b, let anchors):
-            let updated = editCurve(from: a, to: b, anchors: anchors, handle: handle, to: target, shift: shift)
+            let updated = editCurve(from: a, to: b, anchors: anchors, handle: handle, to: target, shift: shift, angular: angular)
             return .line(from: updated.from, to: updated.to, anchors: updated.anchors)
         case .step(let center, let tail, let num):
             guard handle == .stepTail, tail != nil else { return initial }
@@ -471,7 +557,8 @@ public extension Annotation {
         anchors: [CGPoint],
         handle: AnnotationHandle,
         to target: CGPoint,
-        shift: Bool
+        shift: Bool,
+        angular: Bool
     ) -> (from: CGPoint, to: CGPoint, anchors: [CGPoint]) {
         var nextAnchors = anchors
         switch handle {
@@ -484,7 +571,7 @@ public extension Annotation {
         case .curveAnchor(let idx) where nextAnchors.indices.contains(idx):
             nextAnchors[idx] = target
             return (a, b, nextAnchors)
-        case .curveInsert(let segIdx) where nextAnchors.count < AnnotationCurve.maxAnchors:
+        case .curveInsert(let segIdx) where angular || nextAnchors.count < AnnotationCurve.maxAnchors:
             let pos = min(max(0, segIdx), nextAnchors.count)
             nextAnchors.insert(target, at: pos)
             return (a, b, nextAnchors)

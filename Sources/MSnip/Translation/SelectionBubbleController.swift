@@ -4,18 +4,7 @@ import Foundation
 import MSnipCore
 import QuartzCore
 
-enum SelectionCopyMode: String {
-    case plain, append, merge
-
-    @MainActor
-    func write(_ text: String, to board: NSPasteboard) -> Bool {
-        if self == .append { return SelectionTextGrabber.appendSelection(text, to: board) }
-        let result = self == .merge ? OCRTextFormatter.singleLineForCopy(text) : text
-        return !result.isEmpty && ClipboardAndSave.copyText(result, to: board)
-    }
-}
-
-/// 划词工具条优先读取辅助功能选区，必要时借用并还原剪贴板。关闭后移除全局监听和窗口。
+/// 默认只读辅助功能选区或终端自行复制的文字。只有用户单独开启的应用才可尝试菜单拷贝。
 @MainActor
 final class SelectionBubbleController: NSObject {
     var isSuppressed: (() -> Bool)?
@@ -46,10 +35,13 @@ final class SelectionBubbleController: NSObject {
         let pid: pid_t
         let bundleID: String?
         let clickCount: Int
-        let pasteboardCount: Int
+        let menuCopyEnabled: Bool
+        let pasteboardCount: Int?
         let dragCount: Int
     }
-    private var otherToolCopied = false
+
+    /// 其他工具发出的 ⌘C 不影响原生选区，但不能再读写剪贴板。
+    private var otherCopyRequested = false
     private var mouseDown: MouseDown?
     private var downProbe: Task<SelectionAXReader.Probe, Never>?
     private var inspectTask: Task<Void, Never>?
@@ -62,10 +54,9 @@ final class SelectionBubbleController: NSObject {
     private var pendingLocalPath: SelectionLocalPath?
     private var pendingApp: NSRunningApplication?
     private var pendingAnchor: NSPoint = .zero
-    private var pendingScreen: NSScreen?
+    private var expansionFrame: NSRect?
     private var pendingIsEditable = false
     private var pendingActions: [SelectionResolvedAction] = []
-    private var isCompactCollapsed = false
     private var isContextMenuOpen = false
     private var quickSpeech: (text: String, speaker: SpeechPronouncer)?
     private var speechToast: ToastHUD.PendingToast?
@@ -132,21 +123,25 @@ final class SelectionBubbleController: NSObject {
             let blockedMods: NSEvent.ModifierFlags = allowOpt ? [.command, .control] : [.command, .control, .option]
             guard mods.intersection(blockedMods).isEmpty else { return }
             let pid = app.processIdentifier
+            let terminal = ClipboardTerminalAdapter.isTerminalBundleID(bundleID)
+            let menuCopy = SelectionAppRule(bundleID)?.enabled == true
+            let trackClipboard = menuCopy || terminal || ClipboardTerminalAdapter.isEditorBundleID(bundleID)
             mouseDown = MouseDown(
                 point: point, timestamp: event.timestamp, pid: pid, bundleID: bundleID,
-                clickCount: event.clickCount, pasteboardCount: NSPasteboard.general.changeCount,
+                clickCount: event.clickCount, menuCopyEnabled: menuCopy,
+                pasteboardCount: trackClipboard && !SelectionTextGrabber.isBusy ? NSPasteboard.general.changeCount : nil,
                 dragCount: NSPasteboard(name: .drag).changeCount
             )
-            let trimTerminalSpaces = ClipboardTerminalAdapter.isTerminalBundleID(bundleID)
             downProbe = Task {
                 var result = await SelectionAXReader.read(
-                    pid: pid, at: point, preflight: true, trimTrailingLineSpaces: trimTerminalSpaces
+                    pid: pid, at: point, preflight: true, trimTrailingLineSpaces: terminal, checkMenuWindow: menuCopy
                 )
                 // 已经拖开或松手时，读到的可能就是这次新选的文字，不能拿来当作旧选区过滤。
                 if case .text = result.rawSelection {
                     let now = flipY(NSEvent.mouseLocation)
                     if NSEvent.pressedMouseButtons & 1 == 0 || hypot(now.x - point.x, now.y - point.y) >= 6 {
                         result.rawSelection = .unavailable
+                        result.permitsMenuCopy = false // 已见过原生选文，即便随后消失也不能再点菜单
                     }
                 }
                 return result
@@ -166,7 +161,11 @@ final class SelectionBubbleController: NSObject {
             ) else { cancelInspection(); return }
             let anchor = flipY(point)
             let released = ContinuousClock.now
-            otherToolCopied = false
+            let terminal = ClipboardTerminalAdapter.isTerminalBundleID(start.bundleID)
+            let releaseCount = start.pasteboardCount != nil && !SelectionTextGrabber.isBusy ? NSPasteboard.general.changeCount : nil
+            let observePair = terminal && !event.modifierFlags.contains(.shift)
+            let releasedAt = event.timestamp
+            otherCopyRequested = false
             installDismissMonitors()
             inspectTask = Task { [weak self] in
                 guard let self else { return }
@@ -178,39 +177,77 @@ final class SelectionBubbleController: NSObject {
                 }
                 let prior = await before.value
                 guard prior.rawSelection != .blocked, !Task.isCancelled else { return }
-                // 两次读取都以松手为起点，按下时的慢查询不会额外叠加固定延迟。
-                var allowFallback = true
-                for delay in [40, 120] {
-                    do { try await Task.sleep(until: released + .milliseconds(delay), clock: .continuous) }
-                    catch { return }
+                var repeated: String?
+                var mayReadCopy = releaseCount != nil && prior.window != nil
+                    && (terminal || ClipboardTerminalAdapter.isEditorBundleID(start.bundleID))
+                var mayUseMenu = start.menuCopyEnabled && prior.permitsMenuCopy
+                    && releaseCount != nil && releaseCount == start.pasteboardCount
+                if observePair, let down = start.pasteboardCount, releaseCount == down,
+                   prior.window != nil, canReadTerminal(start.pid) {
+                    let check = await SelectionAXReader.recheckSelection(pid: start.pid, at: point, probe: prior)
+                    if check == .blocked { return }
+                    if case .text = check {
+                        mayReadCopy = false
+                        mayUseMenu = false
+                    } else {
+                        repeated = await SelectionTextGrabber.repeatedTerminalCopy(on: .general, before: down,
+                            bundleID: start.bundleID, releasedAt: releasedAt) { self.canReadTerminal(start.pid) }
+                    }
+                }
+                // 所有延迟都以松手为起点。终端选中即复制时可提前复核。
+                var inspection = SelectionBubbleInspection(before: prior.rawSelection, clickCount: clicks,
+                                                           canReadTerminalCopy: mayReadCopy)
+                for delay in SelectionBubbleInspection.delaysMS {
+                    let final = delay == SelectionBubbleInspection.finalDelayMS
+                    var received = false
+                    if final, terminal, inspection.canReadTerminalCopy, let down = start.pasteboardCount,
+                       canReadTerminal(start.pid) {
+                        received = repeated != nil
+                        if !received {
+                            received = await SelectionTextGrabber.waitForTerminalCopy(on: .general, before: down, releasedAt: releasedAt)
+                        }
+                    }
+                    if !received {
+                        do { try await Task.sleep(until: released + .milliseconds(delay), clock: .continuous) }
+                        catch { return }
+                        // 编辑器可能仍在更新选区。只在最后一次读取前看版本号，未确认终端焦点不读类型或内容。
+                        if final, !terminal, inspection.canReadTerminalCopy, let down = start.pasteboardCount {
+                            received = SelectionTextGrabber.hasTerminalCopy(on: .general, before: down, releasedAt: releasedAt)
+                        }
+                    }
                     guard sourceApp(for: start.pid, allowOptionHeld: allowOpt) != nil else { return }
-                    let current = await SelectionAXReader.read(
-                        pid: start.pid, at: point,
-                        trimTrailingLineSpaces: ClipboardTerminalAdapter.isTerminalBundleID(start.bundleID)
-                    )
+                    let current = await SelectionAXReader.read(pid: start.pid, at: point, trimTrailingLineSpaces: terminal,
+                                                               checkMenuWindow: mayUseMenu)
                     guard current.sameWindow(as: prior), !Task.isCancelled else { return }
+                    if !current.permitsMenuCopy || current.menuWindowID != prior.menuWindowID { mayUseMenu = false }
                     let reading: SelectionReading
                     let isEditable: Bool
-                    switch SelectionGestureFilter.bubbleStep(
-                        before: prior.rawSelection, after: current.rawSelection, clickCount: clicks,
-                        differentElement: current.differentElement(from: prior), final: delay == 120
-                    ) {
+                    switch inspection.step(current.rawSelection, differentElement: current.differentElement(from: prior),
+                                           final: final, menuCopyAllowed: mayUseMenu && !received && !otherCopyRequested) {
                     case .stop: return
-                    case .retry:
-                        allowFallback = current.rawSelection == .unavailable
-                        continue
+                    case .retry: continue
                     case .show:
                         reading = current.selection
                         isEditable = current.isEditable
-                    case .fallback:
-                        guard allowFallback, !otherToolCopied, !SelectionTextGrabber.isBusy,
-                              SelectionGestureFilter.allowsClipboardBubbleFallback(forBundleID: start.bundleID),
-                              let fallback = await inspectClipboard(start, at: point, probe: current, released: released,
-                                  mayCopy: clicks >= 2 || dragDist >= 10, allowOption: allowOpt),
-                              !otherToolCopied, case .text(let text, _, _) = fallback,
-                              SelectionGestureFilter.isValidBubbleSelection(text) else { return }
-                        reading = fallback
-                        isEditable = SelectionAXReader.isFocusedElementEditable(pid: start.pid)
+                    case .copyFromMenu:
+                        guard let down = start.pasteboardCount,
+                              let result = await SelectionTextGrabber.copyForBubble(
+                                pid: start.pid, bundleID: start.bundleID, point: point, probe: current, before: down,
+                                isCurrent: { [weak self] in
+                                    guard let self, !self.otherCopyRequested else { return false }
+                                    return self.sourceApp(for: start.pid, allowOptionHeld: allowOpt) != nil
+                                }),
+                              inspection.step(result, differentElement: false, final: true) == .show else { return }
+                        reading = result
+                        isEditable = false
+                    case .readTerminalCopy:
+                        guard received, let down = start.pasteboardCount, let releaseCount,
+                              current.window != nil,
+                              let result = await inspectTerminalCopy(start, at: point, probe: current,
+                                  down: down, releaseCount: releaseCount, repeated: repeated),
+                              inspection.step(result, differentElement: false, final: true) == .show else { return }
+                        reading = result
+                        isEditable = false // 自绘高亮不代表可替换的输入框选区
                     }
                     guard let app = sourceApp(for: start.pid, allowOptionHeld: allowOpt),
                           case .text(let text, _, let bounds) = reading else { return }
@@ -225,30 +262,24 @@ final class SelectionBubbleController: NSObject {
         }
     }
 
-    private func inspectClipboard(_ start: MouseDown, at point: CGPoint, probe: SelectionAXReader.Probe,
-                                  released: ContinuousClock.Instant, mayCopy: Bool, allowOption: Bool) async -> SelectionReading? {
-        let pb = NSPasteboard.general
-        let pid = start.pid
-        // 让终端的选中即复制和其他工具先完成写入。普通应用即使写入了文字也不能把它当选区。
-        if pb.changeCount == start.pasteboardCount {
-            do { try await Task.sleep(until: released + .milliseconds(245), clock: .continuous) }
-            catch { return nil }
-        }
-        guard !otherToolCopied, sourceApp(for: pid, allowOptionHeld: allowOption) != nil else { return nil }
-        if pb.changeCount != start.pasteboardCount {
-            guard await SelectionAXReader.isTerminal(pid: pid, bundleID: start.bundleID),
-                  !otherToolCopied, sourceApp(for: pid, allowOptionHeld: allowOption) != nil else { return nil }
-            return SelectionTextGrabber.terminalSelection(before: start.pasteboardCount, bundleID: start.bundleID).map { .text($0) }
-        }
-        guard mayCopy else { return nil }
-        let command = await SelectionTextGrabber.planClipboardCommand(
-            pid: pid, bundleID: start.bundleID, commandKey: "C", pointer: point
-        )
-        guard command.plan != .skip, !otherToolCopied,
-              sourceApp(for: pid, allowOptionHeld: allowOption) != nil else { return nil }
-        return await SelectionTextGrabber.copySelectionForBubble(
-            command: command, pid: pid, pointer: point, probe: probe, before: start.pasteboardCount
-        )
+    private func canReadTerminal(_ pid: pid_t) -> Bool {
+        !otherCopyRequested && !SelectionTextGrabber.isBusy && sourceApp(for: pid, allowOptionHeld: true) != nil
+    }
+
+    /// 编辑器的代码区和内置终端共用一个进程，只有确认焦点在终端时才能读取这次新写入的文字。
+    private func inspectTerminalCopy(_ start: MouseDown, at point: CGPoint, probe: SelectionAXReader.Probe,
+                                     down: Int, releaseCount: Int, repeated: String?) async -> SelectionReading? {
+        guard canReadTerminal(start.pid) else { return nil }
+        let latest = await SelectionAXReader.recheckSelection(pid: start.pid, at: point, probe: probe)
+        guard canReadTerminal(start.pid), latest != .blocked else { return nil }
+        if case .text = latest { return latest }
+        let editorFocus = await SelectionAXReader.editorFocus(pid: start.pid, bundleID: start.bundleID)
+        let first = repeated == nil ? down : down &+ 1
+        guard canReadTerminal(start.pid),
+              let text = SelectionTextGrabber.terminalSelection(from: .general, before: first, bundleID: start.bundleID,
+                  releaseCount: repeated == nil ? releaseCount : first, editorFocus: editorFocus) else { return nil }
+        if let repeated, !text.utf8.elementsEqual(repeated.utf8) { return nil }
+        return .text(text)
     }
 
     private func sourceApp(for pid: pid_t, allowOptionHeld: Bool = false) -> NSRunningApplication? {
@@ -272,7 +303,7 @@ final class SelectionBubbleController: NSObject {
 
     private func presentBubbleForSelection(_ raw: String, sourceApp: NSRunningApplication, near anchor: NSPoint,
                                            selection: CGRect? = nil, isEditable: Bool = false) async {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = raw.trimmed
         guard !trimmed.isEmpty else { return }
         let configured = configuredActionsProvider?() ?? SelectionActionKind.defaultEnabled
         // 仅勾选了本地路径或贴便签（图片路径升级贴图）时才做后台路径探测
@@ -355,18 +386,17 @@ final class SelectionBubbleController: NSObject {
         pendingAnchor = cursor
         pendingIsEditable = isEditable
         pendingActions = resolved
-        isCompactCollapsed = canCollapse
 
         let screen = NSScreen.screens.first(where: { $0.frame.contains(cursor) }) ?? NSScreen.main ?? NSScreen.screens.first
-        pendingScreen = screen
         let barView = SelectionActionBarView(
             actions: resolved, selection: text, scale: screen?.backingScaleFactor ?? 2, isCompactTrigger: canCollapse
         )
-        let barSize = barView.bounds.size
         let vf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let bubbleFrame = SelectionBubblePlacement.frame(
-            near: cursor, screenVisibleFrame: vf, bubbleSize: barSize, selection: selection, mode: mode, compact: compact
+        let fullFrame = SelectionBubblePlacement.frame(
+            near: cursor, screenVisibleFrame: vf, bubbleSize: barView.fullSize, selection: selection, mode: mode
         )
+        expansionFrame = canCollapse ? fullFrame : nil
+        let bubbleFrame = canCollapse ? SelectionBubblePlacement.compactFrame(in: fullFrame) : fullFrame
         barView.prefersTooltipsBelow = bubbleFrame.midY < cursor.y
 
         let p = Self.makePanel(frame: bubbleFrame.insetBy(dx: -Self.glassPad, dy: -Self.glassPad))
@@ -395,26 +425,19 @@ final class SelectionBubbleController: NSObject {
     }
 
     private func expandCompactBubble(focusKeyboard: Bool) {
-        guard isCompactCollapsed, let p = panel, let raw = pendingRawText, !pendingActions.isEmpty else { return }
-        isCompactCollapsed = false
+        guard let full = expansionFrame, let p = panel, let raw = pendingRawText else { return }
+        expansionFrame = nil
         autoHideWorkItem?.cancel(); autoHideWorkItem = nil
-        let screen = pendingScreen ?? NSScreen.main ?? NSScreen.screens.first
-        let vf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let dotFrame = p.frame.insetBy(dx: Self.glassPad, dy: Self.glassPad)
-        let ordered = SelectionBubblePlacement.centeredExpansionOrder(for: pendingActions)
-        let barView = SelectionActionBarView(
-            actions: ordered.actions, selection: raw, scale: screen?.backingScaleFactor ?? 2,
-            isCompactTrigger: false, primaryIndex: ordered.primaryIndex
-        )
-        let expanded = SelectionBubblePlacement.expandedFrame(
-            fromDot: dotFrame, barSize: barView.bounds.size, anchorOffsetX: barView.primaryAnchorX, screenVisibleFrame: vf
-        )
+        let barView = SelectionActionBarView(actions: pendingActions, selection: raw, scale: p.backingScaleFactor,
+            expandedWidth: full.width, expandingLeft: SelectionBubblePlacement.expandsLeft(
+                full, near: pendingAnchor, screen: p.screen?.visibleFrame ?? full))
+        let expanded = barView.expandedFrame(in: full)
         let expandedPanel = expanded.insetBy(dx: -Self.glassPad, dy: -Self.glassPad)
         barView.prefersTooltipsBelow = expanded.midY < pendingAnchor.y
         let host = installBarView(barView, in: p)
         p.setFrame(expandedPanel, display: true)
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer = host.layer {
-            let ax = max(0, min(host.bounds.width, dotFrame.midX - expandedPanel.minX))
+            let ax = full.midX - expandedPanel.minX
             let ay = host.bounds.midY
             var startT = CATransform3DMakeTranslation(ax, ay, 0)
             startT = CATransform3DScale(startT, 0.76, 0.94, 1.0)
@@ -456,7 +479,7 @@ final class SelectionBubbleController: NSObject {
             return
         }
         hideBubble()
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = raw.trimmed
 
         switch action {
         case .openURL(let url):
@@ -659,7 +682,7 @@ final class SelectionBubbleController: NSObject {
             return
         }
         lastControlRelease = nil
-        if isCompactCollapsed { expandCompactBubble(focusKeyboard: true) }
+        if expansionFrame != nil { expandCompactBubble(focusKeyboard: true) }
         panel.allowKey = true
         panel.makeKey()
         guard panel.isKeyWindow, panel.makeFirstResponder(panel.initialFirstResponder) else {
@@ -676,23 +699,20 @@ final class SelectionBubbleController: NSObject {
                 return
             }
             if event.type == .keyDown, event.modifierFlags.contains([.control, .option]), NSWorkspace.shared.isVoiceOverEnabled { return }
-            // 忽略本应用合成的瞬态 ⌘C 按键，避免 AX 兜底取词过程中把自身中断
+            // 主动取词或回填发出的按键不参与手势判断。
             if event.type == .keyDown,
                event.cgEvent?.getIntegerValueField(.eventSourceUserData) == EditorPasteMonitor.syntheticPasteTag {
                 return
             }
-            // 其他划词工具发出的 ⌘C 不打断已经读到的 AX 选区。若双方都在复制，立即让出剪贴板。
-            if event.type == .keyDown, event.keyCode == 8,
-               event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
-               let pid = event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID), pid > 0, pid != Int64(getpid()),
-               !CGEventSource.flagsState(.hidSystemState).contains(.maskCommand) {
-                MainActor.assumeIsolated {
-                    self?.otherToolCopied = true
-                    if SelectionTextGrabber.isBusy { self?.dismissImmediate() }
-                }
-                return
+            // 其他工具的 ⌘C 不打断已经读到的 AX 选区。
+            let copies = event.type == .keyDown && event.keyCode == 8
+                && event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command
+            let pid = event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) ?? 0
+            MainActor.assumeIsolated {
+                if copies { self?.otherCopyRequested = true }
+                if copies, pid > 0, pid != Int64(getpid()), !SelectionTextGrabber.isBusy { return }
+                self?.dismissImmediate()
             }
-            MainActor.assumeIsolated { self?.dismissImmediate() }
         }
         dismissLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
             if let self, self.panel == nil || event.window !== self.panel {
@@ -725,7 +745,7 @@ final class SelectionBubbleController: NSObject {
             MainActor.assumeIsolated { self?.hideBubble() }
         }
         autoHideWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+        DispatchQueue.mainAfter(seconds, execute: work)
     }
 
     private func hideBubble(keepingPanel: Bool = false) {
@@ -751,11 +771,10 @@ final class SelectionBubbleController: NSObject {
             }
         }
         isContextMenuOpen = false
-        isCompactCollapsed = false
         pendingRawText = nil
         pendingLocalPath = nil
         pendingApp = nil
-        pendingScreen = nil
+        expansionFrame = nil
         pendingActions = []
     }
 }

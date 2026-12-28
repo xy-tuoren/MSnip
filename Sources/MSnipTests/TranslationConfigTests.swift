@@ -552,28 +552,18 @@ func testTranslationConfigAndModels() {
 
     let vf = CGRect(x: 0, y: 0, width: 1440, height: 900)
     let normalBubble = SelectionBubblePlacement.frame(near: CGPoint(x: 500, y: 500), screenVisibleFrame: vf)
-    check(normalBubble.minX == 508 && normalBubble.minY == 506 && normalBubble.width == 24 && normalBubble.height == 24,
-          "正常位置应落在光标右上方且为 24×24")
+    check(normalBubble.midX == 500 && normalBubble.minY == 510 && normalBubble.size == CGSize(width: 26, height: 26),
+          "单一动作居中并使用实际的 26×26 图标")
     let topBubble = SelectionBubblePlacement.frame(near: CGPoint(x: 500, y: 885), screenVisibleFrame: vf)
     check(topBubble.maxY < 885 && topBubble.minY >= vf.minY + 8, "贴近屏幕顶边时悬浮译标应自动翻到光标下方")
     let rightBubble = SelectionBubblePlacement.frame(near: CGPoint(x: 1435, y: 500), screenVisibleFrame: vf)
-    check(rightBubble.maxX <= vf.maxX - 8, "贴近屏幕右缘时悬浮译标应折回光标左侧并不越界")
+    check(rightBubble.maxX == vf.maxX - 8, "贴近屏幕右缘时悬浮译标应内收至安全边距")
     check(SelectionGestureFilter.allowsOptionSelectionDrag(forBundleID: "com.mitchellh.ghostty")
           && SelectionGestureFilter.allowsOptionSelectionDrag(forBundleID: "com.todesktop.230313mzl4w4u92")
           && !SelectionGestureFilter.allowsOptionSelectionDrag(forBundleID: "com.apple.Safari"),
           "终端与代码编辑器应允许 ⌥ 拖选（兼容 Claude Code / tmux 鼠标模式），浏览器仍阻止 ⌥ 拖选")
-    check(SelectionGestureFilter.allowsClipboardBubbleFallback(forBundleID: "com.mitchellh.ghostty")
-          && SelectionGestureFilter.allowsClipboardBubbleFallback(forBundleID: "com.electron.lark")
-          && !SelectionGestureFilter.allowsClipboardBubbleFallback(forBundleID: "com.apple.finder")
-          && !SelectionGestureFilter.allowsClipboardBubbleFallback(forBundleID: "com.figma.Desktop")
-          && !SelectionGestureFilter.allowsClipboardBubbleFallback(forBundleID: "com.1password.1password"),
-          "悬浮译标无损兜底应放行终端与 Electron，排除访达、画布软件与密码管理器")
-
     // 11.5) 借剪贴板复制 / 粘贴时只在目标是文字元素时合成按键（#27：远程桌面会把合成的 ⌘C 转发成裸字符 c）
     let cursorID = "com.todesktop.230313mzl4w4u92"
-    check(SelectionGestureFilter.allowsClipboardBubbleFallback(forBundleID: cursorID)
-          && SelectionGestureFilter.allowsClipboardBubbleFallback(forBundleID: "com.netease.uuremote"),
-          "悬浮译标兜底不再按远程软件名单排除，Cursor（包名含 todesk 子串）不能被误伤")
     check(SelectionGestureFilter.isTextElementRole("AXTextArea")
           && SelectionGestureFilter.isTextElementRole("AXTextField")
           && SelectionGestureFilter.isTextElementRole("AXStaticText")

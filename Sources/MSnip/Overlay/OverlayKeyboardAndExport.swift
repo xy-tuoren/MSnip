@@ -11,7 +11,7 @@ extension OverlayView {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if isEditingText, event.shortcutModifiers == .command,
            event.charactersIgnoringModifiers?.lowercased() == "b" {
-            toggleTextCapsuleMode(); return true
+            applyStyleAction(.toggleTextCapsule); return true
         }
         guard !isEditingAnyInput else { return super.performKeyEquivalent(with: event) }
         if let pCombo = activePinCombo, KeyCombo.from(event: event) == pCombo { exportAndFinish(mode: .pin); return true }
@@ -27,7 +27,6 @@ extension OverlayView {
         let letter = ansiLetter(for: event.keyCode) ?? (event.charactersIgnoringModifiers?.lowercased() ?? "")
         switch letter {
         case "c":
-            if !shift, isExternalCopyAfterDrag(event) { return true }
             if !shift, activeTool == nil, let idx = selectedObjectIndex, doc.objects.indices.contains(idx) {
                 copiedAnnotation = doc.objects[idx]; pasteCascadeCount = 0; ToastHUD.show(message: L("已复制标注图形 · 按 ⌘V 粘贴（⌘D 直接克隆）"))
             } else {
@@ -37,7 +36,7 @@ extension OverlayView {
         case "v": pasteCopiedAnnotationIfAny(); return true
         case "d": duplicateSelectedAnnotationIfAny(); return true
         case "s": if shift { exportAndFinish(mode: .save) } else { quickSaveInPlace() }; return true
-        case "b": toggleTextCapsuleMode(); return true
+        case "b": applyStyleAction(.toggleTextCapsule); return true
         case "a": selection = bounds; return true
         case "o": runOCR(optionHeld: false); return true
         case "z", "y": performUndoRedo(isRedo: (letter == "y") || shift); return true
@@ -49,23 +48,6 @@ extension OverlayView {
             return true
         default: return false
         }
-    }
-
-    /// 仅核对左右物理 Command 键位状态，避免第三方工具向 kCGHIDEventTap 注入带 .maskCommand 的按键时污染 flagsState(.hidSystemState)。
-    static func isHardwareCommandKeyDown() -> Bool {
-        CGEventSource.keyState(.hidSystemState, key: CGKeyCode(kVK_Command))
-            || CGEventSource.keyState(.hidSystemState, key: CGKeyCode(kVK_RightCommand))
-    }
-
-    // 全局划词工具可能在框选、标注或拖动控件松手后模拟 ⌘C。只消费外部合成复制，保留用户立即手动复制。
-    private func isExternalCopyAfterDrag(_ event: NSEvent) -> Bool {
-        guard let end = lastDragEnd else { return false }
-        // 合成按键可能没有时间戳，优先按事件发生时间判断，避免主线程排队造成误差。
-        let time = event.timestamp > 0 ? event.timestamp : ProcessInfo.processInfo.systemUptime
-        guard time >= end, time - end < 0.25,
-              let pid = event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID),
-              pid > 0, pid != Int64(getpid()) else { return false }
-        return !hardwareCommandDown()
     }
 
     override func flagsChanged(with event: NSEvent) {
@@ -106,6 +88,7 @@ extension OverlayView {
         }
         if event.keyCode == 48 { cycleColorFormat(); return }
         if event.keyCode == 36 || event.keyCode == 76 {
+            if polyline.isActive { finishPolyline(select: true); return }
             if isRecordingMode { if !event.isARepeat { confirmBeginRegionRecording() } }
             else if shift && !cmd && !ctrl && !opt, copyInPlaceTranslationAndFinish() {}
             else if shift && !cmd && !ctrl { captureCurrentWindowAndFinish(pin: opt) }
@@ -117,6 +100,7 @@ extension OverlayView {
         if cmd, !ctrl, !opt, handleCommandShortcut(event, shift: shift) { return }
 
         if event.keyCode == 51 || event.keyCode == 117 { // Delete / ForwardDelete
+            if undoPolylineVertex() { return }
             if cmd && shift {
                 doc.clearAll(); selectedObjectIndex = nil; updateToolbarLayout(); needsDisplay = true
             } else if let idx = selectedObjectIndex {
@@ -233,7 +217,7 @@ extension OverlayView {
             else if let prev = lastHistorySelection { selection = Geometry.clampRect(prev, within: bounds) }
         case .backdropOrCoord:
             useRelativeCoordinates.toggle()
-        case .textCapsule: toggleTextCapsuleMode()
+        case .textCapsule: applyStyleAction(.toggleTextCapsule)
         case .eyedropper:
             if selection == nil, let snap = hoveredAutoRect { selection = snap }
             eyedropperActive.toggle()
@@ -290,6 +274,7 @@ extension OverlayView {
     }
 
     private func performUndoRedo(isRedo: Bool) {
+        if polyline.isActive { if !isRedo { undoPolylineVertex() }; return }
         selectedObjectIndex = nil
         _ = isRedo ? doc.redo() : doc.undo()
         updateToolbarLayout()
@@ -307,6 +292,7 @@ extension OverlayView {
         if eyedropperActive { eyedropperActive = false; return }
         if activeSideSlider != nil { activeSideSlider = nil; updateToolbarLayout(); return }
         if toolbar.inPlaceTranslateActive { deactivateInPlaceTranslate(); return }
+        if polyline.isActive { finishPolyline(cancel: true); return }
         if let activeDrag = dragOp {
             cancelActiveDrag(activeDrag, pointerLocation: pointerLocation)
             return
@@ -379,6 +365,7 @@ extension OverlayView {
     }
 
     func currentExportableImage(for targetRect: CGRect, plainForOCR: Bool) -> CGImage? {
+        finishPolyline()
         let exportWMStyle: CollageWatermarkStyle = plainForOCR ? .none : activeWatermarkStyle
         let wmText = watermarkConfig.resolvedText()
         let baseImg: CGImage?
@@ -552,32 +539,8 @@ extension OverlayView {
         invalidateMagnifierMove(from: curLocal, to: nextLocal)
     }
 
-    /// 统一同步画笔粗细、文字字号、马赛克/毛玻璃颗粒大小与二级进度条读数
-    func applyAnnotationSize(_ rawWidth: CGFloat) {
-        let w = min(ToolbarSubbarView.maxStroke, max(ToolbarSubbarView.minStroke, rawWidth.rounded()))
-        style.lineWidth = w
-        style.fontSize = min(64.0, max(12.0, round(10.0 + w * 3.0)))
-        style.mosaicBlockSize = min(36.0, max(5.0, round(4.0 + w * 1.8)))
-        toolbar.lineWidth = w
-        subbar.lineWidth = w
-        applyTextFieldVisualStyle()
-        if !isEditingText, let selIdx = selectedObjectIndex {
-            doc.modifyWithHistory(at: selIdx) {
-                $0.style.lineWidth = style.lineWidth
-                $0.style.fontSize = style.fontSize
-                $0.style.mosaicBlockSize = style.mosaicBlockSize
-                if case .text(let origin, let content, _, let tail) = $0.payload {
-                    let newSz = AnnotationRenderer.measureText(content, fontSize: $0.style.fontSize, capsule: $0.style.textCapsule)
-                    $0.payload = .text(origin: origin, content: content, measuredSize: newSz, tail: tail)
-                }
-            }
-        }
-        onStyleChanged?(colorIndex, style.lineWidth)
-        needsDisplay = true
-    }
-
     func adjustAnnotationSize(by delta: CGFloat) {
-        applyAnnotationSize(style.lineWidth + delta)
+        applyStyleAction(.selectStroke(style.sliderValue(for: activeStyleTool) + delta))
     }
 
     func handleArrowKey(dx: CGFloat, dy: CGFloat, ctrl: Bool, shift: Bool) {

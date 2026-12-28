@@ -14,32 +14,37 @@ package enum TemporaryMedia {
         return root.appendingPathComponent(name, isDirectory: true)
     }
 
-    /// 终端和拖放都在实际请求文件时生成 PNG，沿用各自的文件命名。
+    /// 终端、访达和拖放都在实际请求文件时生成 PNG，剪贴板复用设置中的文件名模板，拖放沿用固定前缀。
     package static func writePNG(_ data: Data, prefix: String? = nil,
+                                 filenameTemplate: String? = nil,
+                                 pixelWidth: Int? = nil, pixelHeight: Int? = nil,
+                                 date: Date = Date(),
                                  in root: URL = FileManager.default.temporaryDirectory) -> URL? {
         let group: Self = prefix == nil ? .clipboard : .drag
         let dir = group.directory(in: root)
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             group.prune(in: root)
-            let template = prefix.map { "\($0)-{time}" } ?? SaveFilenameTemplate.defaultTemplate
-            let name = SaveFilenameTemplate.render(template: template, fileExtension: "png", appendMillisIfNoMillis: true)
-            let url = dir.appendingPathComponent(name)
-            try data.write(to: url, options: .atomic)
-            return url
+            let template = prefix.map { "\($0)-{time}" } ?? (filenameTemplate ?? SaveFilenameTemplate.defaultTemplate)
+            let name = SaveFilenameTemplate.render(
+                template: template, date: date, pixelWidth: pixelWidth, pixelHeight: pixelHeight,
+                fileExtension: "png", appendMillisIfNoMillis: true
+            )
+            return try CaptureImageExporter.write(data, actualFormat: .png, to: dir.appendingPathComponent(name))
         } catch {
             MSnipLog.error(.export, "Writing temporary PNG failed", error: error)
             return nil
         }
     }
 
-    // 录屏文件名使用毫秒时间戳。快存和另存使用有分隔符的日期，即便在同一目录也要保留。
+    // 录屏文件名使用毫秒时间戳。快存和另存使用有分隔符的日期，即便在同一目录也要保留；
+    // 剪贴板专属临时目录支持用户自定义文件名模板，因此按普通 .png 过期回收（仍拒绝目录、符号链接与非 PNG 文件）。
     private var filePattern: String {
         switch self {
         case .recordings:
             return #"^(?:MSnip-(?:edit-)?[0-9]{13}\.(?:gif|mp4)|\.msnip-(?:(?:gifspool|mp4togif)-[0-9A-Fa-f-]{36}\.bin|mix-[0-9A-Fa-f-]{36}\.mp4))\z"#
         case .clipboard:
-            return #"^MSnip-\d{8}-\d{6}-\d{3}\.png\z"#
+            return #"^[^/]+\.png\z"#
         case .drag:
             return #"^MSnip-(?:Pin|Preview|OpenPreview|Share)-\d{6}-\d{3}\.png\z"#
         }

@@ -45,9 +45,6 @@ final class OverlaySession {
         if let id = ScreenCapturer.screenDisplayID(screen) { lastSelectionByDisplay[id] = rect }
     }
 
-    var onStyleUpdated: ((Int, CGFloat) -> Void)?
-    var onCapsuleUpdated: ((Bool) -> Void)?
-    var onArrowStyleUpdated: ((ArrowStyle) -> Void)?
     var onPrefsUpdated: ((ColorCopyFormat, Bool) -> Void)?
     var onRecordingPrefsUpdated: ((ToolbarView.RecordingSetup) -> Void)?
     var onWatermarkConfigUpdated: ((CaptureWatermarkConfig) -> Void)?
@@ -68,12 +65,9 @@ final class OverlaySession {
     func start(
         snapshots: [ScreenSnapshot],
         regionDetector: RegionDetector,
-        colorIndex: Int,
-        lineWidth: CGFloat,
+        annotationSettings: AnnotationSettings,
         colorCopyFormat: ColorCopyFormat,
         showShortcutTips: Bool,
-        textCapsule: Bool = false,
-        arrowStyle: ArrowStyle = .classic,
         pinHint: String,
         saveFolderOptions: [QuickSaveFolder] = [],
         recordingSetup: ToolbarView.RecordingSetup = .init(),
@@ -98,16 +92,12 @@ final class OverlaySession {
             let view = OverlayView(
                 snapshot: snap,
                 regionDetector: regionDetector,
-                initialColorIndex: colorIndex,
-                initialLineWidth: lineWidth,
+                annotationSettings: annotationSettings,
                 colorCopyFormat: colorCopyFormat,
                 showShortcutTips: showShortcutTips,
                 lastHistorySelection: Self.lastSelectionByDisplay[snap.displayID],
                 pinHint: pinHint
             )
-            view.style.textCapsule = textCapsule
-            view.style.arrowStyle = arrowStyle
-            view.toolbar.textCapsule = textCapsule
             view.toolbar.recordingSetup = recordingSetup
             view.toolbar.showsShelfButton = manualShelf != nil
             view.toolbar.canvasKeyMap = canvasKeyMap
@@ -149,9 +139,6 @@ final class OverlaySession {
                 self.activateView(sender)
                 return true
             }
-            view.onStyleChanged = { [weak self] cIdx, width in self?.onStyleUpdated?(cIdx, width) }
-            view.onCapsuleChanged = { [weak self] enabled in self?.onCapsuleUpdated?(enabled) }
-            view.onArrowStyleChanged = { [weak self] style in self?.onArrowStyleUpdated?(style) }
             view.onPrefsChanged = { [weak self, weak view] fmt, showTips in
                 guard let self, let view else { return }
                 self.onPrefsUpdated?(fmt, showTips)
@@ -527,10 +514,8 @@ final class OverlayAutoSnapState {
 /// 覆盖整个物理屏幕的无边框置顶窗口（禁用系统窗口弹出缩放动画与焦点抢占，实现 0ms 无抖动静默冻结）
 final class OverlayWindow: NSPanel {
     private let imeLevelGuard = ThirdPartyIMELevelCoordinator()
-    private weak var overlayView: OverlayView?
 
     init(screen: NSScreen, contentView: OverlayView, activateForMenu: Bool = false) {
-        self.overlayView = contentView
         super.init(
             contentRect: screen.frame,
             styleMask: activateForMenu ? [.borderless] : [.borderless, .nonactivatingPanel],
@@ -553,10 +538,15 @@ final class OverlayWindow: NSPanel {
         self.acceptsMouseMovedEvents = true
         AppAppearanceCoordinator.bindFloatingPanelAppearance(self)
 
-        // 静态 GPU 底图层托管冻结整屏 CGImage（WindowServer 合成器零拷贝直出，彻底免除 120Hz CPU 裁图重绘）
+        // 窗口沿用冻结底图的色彩空间，避免 Core Animation 上屏时临时转换整幅图。
+        let image = contentView.snapshot.cgImage
+        if let space = image.colorSpace, space.model == .rgb, space.supportsOutput,
+           let windowSpace = NSColorSpace(cgColorSpace: space) {
+            self.colorSpace = windowSpace
+        }
         let host = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
         host.wantsLayer = true
-        host.layer?.contents = contentView.snapshot.cgImage
+        host.layer?.contents = image
         host.layer?.contentsGravity = .resize
         host.layer?.magnificationFilter = .nearest
         host.layer?.contentsScale = max(1.0, contentView.snapshot.scaleFactor)
@@ -567,16 +557,6 @@ final class OverlayWindow: NSPanel {
         contentView.layer?.isOpaque = false
         host.addSubview(contentView)
         self.contentView = host
-    }
-
-    override func sendEvent(_ event: NSEvent) {
-        switch event.type {
-        case .leftMouseDown, .leftMouseDragged, .leftMouseUp:
-            overlayView?.noteLeftMouseEvent(event)
-        default:
-            break
-        }
-        super.sendEvent(event)
     }
 
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
@@ -752,7 +732,7 @@ final class OverlayMenuFocusGuard {
                         }
                     }
                     self.pendingWorkItems.append(refocus)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.025, execute: refocus)
+                    DispatchQueue.mainAfter(0.025, execute: refocus)
                 } else if !win.isKeyWindow {
                     NSApp.activate(ignoringOtherApps: true)
                     win.makeKeyAndOrderFront(nil)
@@ -761,7 +741,7 @@ final class OverlayMenuFocusGuard {
             }
         }
         pendingWorkItems.append(checkWork)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.025, execute: checkWork)
+        DispatchQueue.mainAfter(0.025, execute: checkWork)
     }
 
     func teardown(restorePreviousApp: Bool) {

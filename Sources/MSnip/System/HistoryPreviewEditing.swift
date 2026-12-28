@@ -20,6 +20,7 @@ extension HistoryPreviewController {
     func setupInlineEditorIfNeeded(in root: NSView) {
         guard inlineEditor == nil else { return }
         let editor = ImageInlineEditorView(frame: .zero)
+        if let annotationSettings { editor.annotationSettings = annotationSettings }
         editor.onBack = { [weak self] in self?.handleEditorBackButton() }
         editor.onCommit = { [weak self] res in self?.handleEditorCommit(baked: res.baked, changed: res.hasChanges) }
         editor.onRevert = { [weak self] _ in self?.handleEditorRevertToSource() }

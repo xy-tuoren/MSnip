@@ -56,6 +56,30 @@ public struct AnnotationDocument: Sendable {
         objects.append(annotation)
     }
 
+    /// 截图和图片编辑共用。保留原标注的身份和引导线，空白输入删除旧文字，整次编辑可一步撤销。
+    public mutating func commitText(_ raw: String, at origin: CGPoint, tail: CGPoint?,
+                                    style: AnnotationStyle, replacing index: Int?) -> Int? {
+        if let index {
+            guard objects.indices.contains(index), case .text = objects[index].payload else { return nil }
+        }
+        let content = raw.trimmed
+        guard !content.isEmpty else {
+            if let index { remove(at: index) }
+            return nil
+        }
+        let size = AnnotationRenderer.measureText(content, fontSize: style.fontSize, capsule: style.textCapsule)
+        let text = AnnotationPayload.text(origin: origin, content: content, measuredSize: size, tail: tail)
+        if let index {
+            modifyWithHistory(at: index) {
+                $0.style = style
+                $0.payload = text
+            }
+            return index
+        }
+        append(Annotation(payload: text, style: style))
+        return objects.indices.last
+    }
+
     /// 原地修改指定下标对象（用于连续拖拽中，需外层包裹 `beginTransaction` / `commitTransaction`）
     public mutating func updateWithoutHistory(at index: Int, _ body: (inout Annotation) -> Void) {
         guard objects.indices.contains(index) else { return }

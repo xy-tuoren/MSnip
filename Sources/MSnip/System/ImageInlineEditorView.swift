@@ -46,6 +46,7 @@ final class ImageInlineEditorView: NSView {
     var stageDocView: GeekCustomDrawView?
     var imageStageView: GeekCustomDrawView?
     private var stageImageFrame: NSRect = .zero
+    var annotationSettings = AnnotationSettings()
     var annotationCanvas: PinAnnotationCanvasView?
     var cropOverlay: PinCropOverlayView?
     private let bottomDock = GeekCustomDrawView(allowWindowDrag: false)
@@ -164,7 +165,7 @@ final class ImageInlineEditorView: NSView {
         addSubview(bottomDock)
         toolbarView.showsPinEditorActions = false
         toolbarView.isPinEditorMode = true; toolbarView.showsDragHandle = false; toolbarView.activeTool = .arrow
-        subbarView.isPinEditorMode = true; subbarView.activeTool = .arrow
+        subbarView.isPinEditorMode = true
         bottomDock.addSubview(toolbarView); bottomDock.addSubview(subbarView)
 
         let handleBar: (ToolbarView.Action) -> Void = { [weak self] act in self?.handleToolbarAction(act) }
@@ -191,9 +192,6 @@ final class ImageInlineEditorView: NSView {
         self.topControlsView.isHidden = false
         titleLabel?.textColor = ResultTheme.inkMuted
 
-        if toolbarView.activeTool == nil {
-            toolbarView.activeTool = .arrow; subbarView.activeTool = .arrow
-        }
         loadBaseImage(cgImage, titlePrefix: title, initialDoc: initialDoc, resetScroll: true)
         if let canvas = annotationCanvas { window?.makeFirstResponder(canvas) }
     }
@@ -481,6 +479,7 @@ extension ImageInlineEditorView {
     func loadBaseImage(_ cg: CGImage, titlePrefix: String? = nil, initialDoc: AnnotationDocument = AnnotationDocument(), resetScroll: Bool = false) {
         copyOutBtn?.resetCopyFeedback()
         cropOverlay?.removeFromSuperview(); cropOverlay = nil; cropBtn?.style = .ghost
+        let priorTool = annotationCanvas.map(\.activeTool)
         annotationCanvas?.removeFromSuperview(); annotationCanvas = nil
 
         baseImage = cg
@@ -489,9 +488,10 @@ extension ImageInlineEditorView {
         if resetScroll { isManualZoom = false }
 
         let baseSz = NSSize(width: max(8, CGFloat(cg.width) / imageScale), height: max(8, CGFloat(cg.height) / imageScale))
-        let canvas = PinAnnotationCanvasView(baseSampler: PixelSampler(cgImage: cg), baseSize: baseSz, imageScale: imageScale)
+        let canvas = PinAnnotationCanvasView(baseSampler: PixelSampler(cgImage: cg), baseSize: baseSz, imageScale: imageScale,
+                                             settings: annotationSettings, fallbackTool: .arrow)
         canvas.doc = initialDoc
-        canvas.activeTool = toolbarView.activeTool
+        if let priorTool { canvas.activeTool = priorTool }
         canvas.zoomProvider = { [weak self] in self?.currentZoom ?? 1.0 }
         canvas.onCommit = { [weak self] _ in self?.commitPrimaryAction() }
         canvas.onCancel = { [weak self] in self?.cancelAndExit() }
@@ -505,6 +505,7 @@ extension ImageInlineEditorView {
     func bakeCurrentImage() -> CGImage? {
         guard let canvas = annotationCanvas, let base = baseImage else { return baseImage }
         canvas.commitTextField()
+        canvas.finishPolyline()
         if canvas.doc.isEmpty { return base }
         let image = AnnotationRenderer.bakeExportImage(
             sampler: canvas.baseSampler, selection: CGRect(origin: .zero, size: canvas.baseSize),
@@ -570,17 +571,11 @@ extension ImageInlineEditorView {
 
     func syncToolbarFromCanvas() {
         guard let c = annotationCanvas else { return }
-        toolbarView.activeTool = c.activeTool; toolbarView.textCapsule = c.style.textCapsule
-        toolbarView.canUndo = c.doc.canUndo; toolbarView.canRedo = c.doc.canRedo
-        toolbarView.nextStepNumber = c.doc.nextStepNumber(); toolbarView.colorIndex = c.colorIndex; toolbarView.lineWidth = c.style.lineWidth
         let oldBarW = toolbarView.frame.width, oldSubW = subbarView.frame.width
-        toolbarView.refreshState()
-        let subTool = c.activeStyleTool
         let wasHidden = subbarView.isHidden
-        subbarView.activeTool = subTool; subbarView.lineWidth = c.style.lineWidth
-        subbarView.colorIndex = c.colorIndex; subbarView.textCapsule = c.style.textCapsule
-        subbarView.arrowStyle = c.style.arrowStyle; subbarView.dashed = c.style.dashed; subbarView.shapeStyle = c.style.shapeStyle
-        subbarView.isHidden = (subTool == nil); subbarView.refresh()
+        c.syncToolbar(toolbarView, subbarView)
+        toolbarView.refreshState()
+        subbarView.isHidden = c.activeStyleTool == nil
         if wasHidden != subbarView.isHidden || toolbarView.frame.width != oldBarW || subbarView.frame.width != oldSubW { layoutEditor() }
         configureHeaderButtons()
     }

@@ -47,6 +47,7 @@ enum DebugSettingsSnapshot {
         weak var trimCropProbe: RecordingTrimWindowController?
         weak var trimGIFProbe: RecordingTrimWindowController?
         weak var tipsProbe: QuickTipsWindowController?
+        weak var quickAccessProbe: NSPanel?
         var formFailures: [String] = []
         var accessibilityFailures: [String] = []
         autoreleasepool {
@@ -88,6 +89,7 @@ enum DebugSettingsSnapshot {
                 writePNG(root, named: "\(suffix)-text-translate-light", to: outDir, background: ResultTheme.canvasBg)
                 textTrans.applyWindowTheme(dark: true)
                 writePNG(root, named: "\(suffix)-text-translate-dark", to: outDir, background: ResultTheme.canvasBg)
+                accessibilityFailures += auditSelectionControl(textTrans, to: outDir, suffix: suffix)
                 textTrans.debugPrepareParallelForAudit()
                 textTrans.applyWindowTheme(dark: false)
                 writePNG(root, named: "\(suffix)-text-translate-parallel-light", to: outDir, background: ResultTheme.canvasBg)
@@ -147,6 +149,7 @@ enum DebugSettingsSnapshot {
         accessibilityFailures += auditSelectionBar()
         formFailures += auditQuickSaveDelivery()
         formFailures += ToastHUD.auditProgressPresentation()
+        formFailures += autoreleasepool { QuickAccessOverlayController.auditDismissal { quickAccessProbe = $0 } }
         renderCustomBars(to: outDir, suffix: suffix)
         autoreleasepool {
             let studio = CollageStudioController(); collageProbe = studio
@@ -168,7 +171,7 @@ enum DebugSettingsSnapshot {
                       ("CollageStudioController", collageProbe != nil), ("OCRResultController", ocrProbe != nil),
                       ("LatexResultController", latexProbe != nil), ("HistoryPreviewController", previewProbe != nil),
                       ("TextTranslateWindowController", textTranslateProbe != nil),
-                      ("QuickTipsWindowController", tipsProbe != nil),
+                      ("QuickTipsWindowController", tipsProbe != nil), ("QuickAccessPanel", quickAccessProbe != nil),
                       ("RecordingTrimWindowController(MP4)", trimMP4Probe != nil),
                       ("RecordingTrimWindowController(Crop)", trimCropProbe != nil),
                       ("RecordingTrimWindowController(GIF)", trimGIFProbe != nil)].filter(\.1).map(\.0)
@@ -275,8 +278,8 @@ enum DebugSettingsSnapshot {
 
             let sub = ToolbarSubbarView()
             sub.appearance = app
-            for tool in [ToolKind.rect, .text, .mosaic, .eraser] {
-                sub.activeTool = tool
+            for tool in [ToolKind.rect, .text, .mosaic, .eraser, .arrow, .line] {
+                sub.syncStyle(AnnotationStyle(polyline: tool == .line), tool: tool)
                 writePNG(sub, named: "\(suffix)-bar-subbar-\(tool)\(modeSuffix)", to: dir, background: bg)
             }
 
@@ -517,7 +520,7 @@ enum DebugSettingsSnapshot {
         view.subviews + view.subviews.flatMap { allSubviews(of: $0) }
     }
 
-    private static func sampleImage(width: Int, height: Int) -> CGImage? {
+    static func sampleImage(width: Int, height: Int) -> CGImage? {
         guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.setFillColor(CGColor(red: 0.35, green: 0.55, blue: 0.85, alpha: 1))

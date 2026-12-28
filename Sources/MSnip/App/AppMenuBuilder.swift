@@ -74,7 +74,7 @@ extension AppController {
             to: menu, title: L("截取当前全屏"), symbol: "rectangle.dashed", action: #selector(captureCurrentFullScreen), slot: .fullScreenCapture,
             toolTip: L("截取鼠标所在屏幕并复制（按住 ⌥ 点击直接保存到默认目录）")
         )
-        addHotKeyMenuItem(to: menu, title: L("滚动长截图"), symbol: "msnip.longshot", action: #selector(startQuickLongShot), slot: .longShot)
+        addHotKeyMenuItem(to: menu, title: L("滚动长截图"), symbol: GlobalHotKeyAction.longShot.symbol, action: #selector(startQuickLongShot), slot: .longShot)
         let delayRoot = addMenuItem(to: menu, title: L("延时截图"), symbol: "timer")
         let delaySub = NSMenu(); delaySub.autoenablesItems = false
         for secs in DelayedCaptureSettings.quickPresets {
@@ -91,11 +91,11 @@ extension AppController {
         menu.addItem(.separator())
 
         // 2) 识别与翻译（公式识别最不常用、默认无快捷键，放最后）
-        addHotKeyMenuItem(to: menu, title: L("快捷识字"), symbol: "text.viewfinder", action: #selector(startQuickOCR), slot: .ocr)
-        addHotKeyMenuItem(to: menu, title: L("截图翻译"), symbol: "character.bubble", action: #selector(startQuickTranslate), slot: .translate)
+        addHotKeyMenuItem(to: menu, title: L("快捷识字"), symbol: GlobalHotKeyAction.ocr.symbol, action: #selector(startQuickOCR), slot: .ocr)
+        addHotKeyMenuItem(to: menu, title: L("截图翻译"), symbol: GlobalHotKeyAction.translate.symbol, action: #selector(startQuickTranslate), slot: .translate)
         addHotKeyMenuItem(
             to: menu, title: L("划词 / 文本翻译"), symbol: "text.bubble", action: #selector(startTextTranslate), slot: .textTranslate,
-            toolTip: L("在任意应用中选中文字按快捷键直接划词翻译；未选中文字时弹出输入翻译小窗")
+            toolTip: L("划词工具条没出现时，保持选中并点这里翻译。支持增强划词时，小窗会提示开启。未选中时可输入或粘贴文字。")
         )
         addHotKeyMenuItem(
             to: menu, title: L("翻译并原地替换"), symbol: "arrow.left.arrow.right.square", action: #selector(startTranslateReplace), slot: .translateReplace,
@@ -188,9 +188,7 @@ extension AppController {
             return
         }
         var tip: String
-        if UpdateChecker.installedViaHomebrew {
-            tip = L("打开发布页并复制升级命令 %@", UpdateChecker.homebrewUpgradeCommand)
-        } else if updateChecker.canInstallInPlace(for: update) {
+        if updateChecker.canInstallInPlace(for: update) {
             tip = L("自动下载校验并重启更新到 %@", update.version.description)
         } else {
             tip = L("打开发布页下载新版本")
@@ -269,7 +267,7 @@ extension AppController {
         }
         let delay: TimeInterval = fromMenuClick ? 0.065 : 0.08
         RunLoop.main.perform(inModes: [.default]) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            DispatchQueue.mainAfter(delay) {
                 MainActor.assumeIsolated { work() }
             }
         }
@@ -341,6 +339,7 @@ extension AppController {
 
     func makeHistoryPreviewController() -> HistoryPreviewController {
         let c = HistoryPreviewController()
+        c.annotationSettings = annotationSettings
         c.shelf = shelfController
         c.onPinImage = { [weak self] img, scale in
             guard let self, let scr = MSnipUITheme.activeScreen else { return }

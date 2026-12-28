@@ -1,6 +1,6 @@
 import Foundation
 
-/// 由 bundle.sh 在宿主机编译。只在新建的 Sources 副本里改写 L()，日常构建和单测仍读原始源码。
+/// 只在新建的临时副本中收窄单模块声明、改写 L()。日常构建仍保留独立核心库及全部公开接口。
 @main
 struct PackLocalizations {
     private static func fail(_ reason: String) -> Never {
@@ -9,11 +9,29 @@ struct PackLocalizations {
     }
 
     static func main() {
-        guard CommandLine.arguments.count == 2 else { fail("需要临时构建目录") }
         do {
-            try generate(in: URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true))
+            let args = CommandLine.arguments
+            if args.count == 3, args[1] == "--core-only" {
+                let core = URL(fileURLWithPath: args[2], isDirectory: true).appendingPathComponent("MSnipCore")
+                try FileManager.default.copyItem(at: URL(fileURLWithPath: "Sources/MSnipCore"), to: core)
+                try prepareSingleModuleCore(in: core)
+                return
+            }
+            guard args.count == 2 else { fail("需要临时构建目录") }
+            try generate(in: URL(fileURLWithPath: args[1], isDirectory: true))
         } catch {
             fail(error.localizedDescription)
+        }
+    }
+
+    /// 独立 Swift 包需要 public 和 package，合并发布时没有模块外的调用方。
+    /// 让编译器在生成机器码之前就裁掉未使用的访问器、协议遵循和元数据。
+    private static func prepareSingleModuleCore(in directory: URL) throws {
+        for path in try FileManager.default.subpathsOfDirectory(atPath: directory.path) where path.hasSuffix(".swift") {
+            let file = directory.appendingPathComponent(path)
+            let source = try String(contentsOf: file, encoding: .utf8)
+            let converted = LocalizationScanner(source).internalizedSource()
+            if converted != source { try converted.write(to: file, atomically: true, encoding: .utf8) }
         }
     }
 
@@ -25,7 +43,7 @@ struct PackLocalizations {
             fail("无法读取 \(englishURL.path)")
         }
         // 用确定的字节顺序分配编号，不能依赖文件枚举、字典顺序或构建机器的界面语言。
-        let keys = english.keys.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+        let keys = IndexedStrings.orderedKeys(english)
         let ids = Dictionary(uniqueKeysWithValues: keys.enumerated().map { ($0.element, $0.offset) })
         let values = keys.map { key -> String in
             guard let value = english[key], !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -37,6 +55,7 @@ struct PackLocalizations {
 
         let sources = output.appendingPathComponent("Sources")
         try fm.copyItem(at: root.appendingPathComponent("Sources"), to: sources)
+        try prepareSingleModuleCore(in: sources.appendingPathComponent("MSnipCore"))
         var used = Set<String>(), calls = 0
         for target in ["MSnip", "MSnipCore"] {
             let dir = sources.appendingPathComponent(target)

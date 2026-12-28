@@ -218,6 +218,45 @@ func testAnnotationEditingUpgrades() {
     whiteCtx.fill(CGRect(x: 0, y: 0, width: cw, height: ch))
     let whiteSampler = PixelSampler(cgImage: whiteCtx.makeImage()!)
 
+    // 折线首段不弯曲。即使最后一段比箭尖短，也要沿竖线指向终点。
+    for kind in ArrowStyle.allCases {
+        let elbow = CGPoint(x: 154, y: 73)
+        let poly = Annotation(
+            payload: .arrow(from: CGPoint(x: 20, y: 73), to: CGPoint(x: 154, y: 85), anchors: [elbow]),
+            style: AnnotationStyle(color: RGBAColor(255, 0, 0), lineWidth: 6, arrowStyle: kind, polyline: true)
+        )
+        let line = Annotation(
+            payload: .line(from: CGPoint(x: 20, y: 22), to: CGPoint(x: 190, y: 130), anchors: [CGPoint(x: 190, y: 22)]),
+            style: AnnotationStyle(color: RGBAColor(0, 0, 255), lineWidth: 3, polyline: true)
+        )
+        guard let bitmap = AnnotationRenderer.bakeExportImage(
+            sampler: whiteSampler, selection: CGRect(x: 0, y: 0, width: cw, height: ch),
+            imageScale: 1, annotations: [poly, line]
+        ) else { check(false, "折线导出失败"); continue }
+        let pixels = PixelSampler(cgImage: bitmap)
+        check(pixels.sampleRGB(px: 110, py: 22).0 < 40 && pixels.sampleRGB(px: 190, py: 80).0 < 40
+              && pixels.sampleRGB(px: 110, py: 15).0 > 240, "导出的直角折线保持水平和垂直")
+        check(pixels.sampleRGB(px: 80, py: 73).1 < 120, "折线箭杆经过首段中点")
+        let wing = (73...79).contains { y in
+            let p = pixels.sampleRGB(px: 157, py: y)
+            return p.0 > 200 && p.1 < 120
+        }
+        check(wing, "短末段箭头沿末段方向展开，样式 \(kind.rawValue) 右翼不能偏斜")
+    }
+
+    let foldedBack = Annotation(
+        payload: .arrow(from: CGPoint(x: 20, y: 55), to: CGPoint(x: 190, y: 55), anchors: [CGPoint(x: 190, y: 55)]),
+        style: AnnotationStyle(color: RGBAColor(255, 0, 0), lineWidth: 4, polyline: true)
+    )
+    if let image = AnnotationRenderer.bakeExportImage(
+        sampler: whiteSampler, selection: CGRect(x: 0, y: 0, width: cw, height: ch),
+        imageScale: 1, annotations: [foldedBack]
+    ) {
+        check(PixelSampler(cgImage: image).sampleRGB(px: 176, py: 60).1 < 125, "末点与拐点重合时仍保留箭尖")
+    } else {
+        check(false, "带重合锚点的折线导出失败")
+    }
+
     let curvedTapered = Annotation(
         payload: .arrow(from: CGPoint(x: 20, y: 120), to: CGPoint(x: 200, y: 120), anchors: [CGPoint(x: 110, y: 30)]),
         style: AnnotationStyle(color: RGBAColor(255, 0, 0), lineWidth: 4.0, arrowStyle: .tapered)
@@ -378,4 +417,102 @@ func testAnnotationEditingUpgrades() {
     let unwrappedSz = AnnotationRenderer.measureText("这是一段足够长的自动换行测试文本内容", fontSize: 18, capsule: false)
     let wrappedSz = AnnotationRenderer.measureText("这是一段足够长的自动换行测试文本内容", fontSize: 18, capsule: false, maxWidth: 96)
     check(wrappedSz.height > unwrappedSz.height * 1.6, "受 maxWidth 约束时 measureText 应返回折行后的多行高度: \(unwrappedSz) vs \(wrappedSz)")
+}
+
+func testSharedAnnotationInput() {
+    testPolylineEditing()
+    var sized = AnnotationStyle()
+    sized.setSize(40)
+    check(sized.lineWidth == 18 && sized.fontSize == 64 && sized.mosaicBlockSize == 36, "标注大小不能超过上限")
+    sized.setSize(0.2)
+    check(sized.lineWidth == 1 && sized.fontSize == 13 && sized.mosaicBlockSize == 6, "标注大小不能低于下限")
+    sized.setSize(4.4)
+    check(sized.lineWidth == 4 && sized.fontSize == 22 && sized.mosaicBlockSize == 11, "旧版保存的粗细应能还原三种大小")
+    var independent = sized
+    independent.setSize(12, for: .mosaic)
+    independent.setSize(1, for: .arrow)
+    independent.setSize(8, for: .text)
+    check(independent.lineWidth == 1 && independent.fontSize == 34 && independent.mosaicBlockSize == 26,
+          "细箭头、文字和打码颗粒互不影响")
+    for step in 1...18 {
+        independent.setSize(CGFloat(step), for: .gaussianBlur)
+        check(independent.sliderValue(for: .mosaic) == CGFloat(step) && independent.sliderValue(for: .text) == 8
+              && independent.sliderValue(for: .pen) == 1, "切换马赛克和毛玻璃应还原打码滑块位置")
+    }
+    var red = AnnotationStyle(); red.color = RGBAColor.presets[1]
+    var text = Annotation(payload: .text(origin: .zero, content: "ab", measuredSize: .zero, tail: nil), style: red)
+    text.resize(like: sized)
+    if case .text(_, _, let size, _) = text.payload {
+        check(size == AnnotationRenderer.measureText("ab", fontSize: 22, capsule: red.textCapsule) && text.style.color == red.color,
+              "调大小应重新测量文字并保留颜色")
+    }
+
+    let a = CGPoint(x: 10, y: 10)
+    func points(_ annotation: Annotation?) -> [CGPoint] {
+        switch annotation?.payload { case .pen(let p), .highlighter(let p): p; default: [] }
+    }
+    let pen = Annotation(payload: .pen(points: [a]), style: red), marker = Annotation(payload: .highlighter(points: [a, a]), style: red)
+    check(points(pen.extendingStroke(from: a, to: CGPoint(x: 11, y: 10), shift: false)) == [a], "移动不足 2 点时不加点")
+    check(points(pen.extendingStroke(from: a, to: CGPoint(x: 13, y: 14), shift: true)) == [a, CGPoint(x: 13, y: 14)], "画笔不受 Shift 影响")
+    check(points(marker.extendingStroke(from: a, to: CGPoint(x: 13, y: 10), shift: false)).count == 3, "荧光笔应接着画")
+    let snapped = points(marker.extendingStroke(from: a, to: CGPoint(x: 90, y: 12), shift: true))
+    check(snapped.count == 2 && abs(snapped[1].y - 10) < 0.001, "荧光笔按住 Shift 应拉直")
+    let box = Annotation(payload: .rect(CGRect(x: 20, y: 20, width: 40, height: 40)), style: red)
+    check(box.extendingStroke(from: a, to: a, shift: false) == nil, "形状不是笔迹，应重建草稿")
+
+    func origin(_ x: CGFloat, _ y: CGFloat, shift: Bool, within limit: CGRect? = nil) -> CGPoint {
+        guard case .rect(let r) = box.moved(from: a, to: CGPoint(x: 10 + x, y: 10 + y), shift: shift, within: limit).payload else { return .zero }
+        return r.origin
+    }
+    check(origin(9, 5, shift: false) == CGPoint(x: 29, y: 25), "不按 Shift 应自由移动")
+    check(origin(9, 5, shift: true) == CGPoint(x: 29, y: 20) && origin(5, 9, shift: true) == CGPoint(x: 20, y: 29)
+          && origin(5, 5, shift: true) == CGPoint(x: 25, y: 20), "按住 Shift 只沿较大的方向移动")
+    check(origin(900, 0, shift: false, within: CGRect(x: 0, y: 0, width: 200, height: 200)).x < 200, "拖出边界后仍须能抓回")
+}
+
+private func testPolylineEditing() {
+    let a = CGPoint(x: 20, y: 30), b = CGPoint(x: 120, y: 30), c = CGPoint(x: 120, y: 130)
+    let payload = AnnotationPayload.arrow(from: a, to: c, anchors: [b])
+    var style = AnnotationStyle(lineWidth: 2)
+    let curved = Annotation(payload: payload, style: style)
+    style.polyline = true
+    let arrow = Annotation(payload: payload, style: style)
+    let midpoint = CGPoint(x: 70, y: 30)
+    check(arrow.hitTest(midpoint, tolerance: 1) && !curved.hitTest(midpoint, tolerance: 1),
+          "折线沿直线段命中，已有曲线保持平滑")
+    check(arrow.editableHandles().contains { $0.handle == .curveInsert(0) && $0.point == midpoint },
+          "折线的插入柄位于线段正中")
+    let moved = Annotation.resizedAnnotation(from: arrow, handle: .curveAnchor(0), to: CGPoint(x: 20, y: 130))
+    check(moved.hitTest(CGPoint(x: 20, y: 80)) && !moved.hitTest(midpoint), "移动折点后相邻两段都更新")
+    check(moved.removingCurveAnchor(at: 0)?.hitTest(CGPoint(x: 70, y: 80)) == true, "删除最后一个折点后恢复直线")
+    let data = try! JSONEncoder().encode(style)
+    let restored = try! JSONDecoder().decode(AnnotationStyle.self, from: data)
+    check(restored == style && restored.polyline, "折线样式可往返保存")
+    let points = (1...10).map { CGPoint(x: $0 * 32, y: 20) }
+    let long = Annotation(payload: .line(from: a, to: CGPoint(x: 390, y: 20), anchors: points), style: style)
+    let extra = Annotation.resizedAnnotation(from: long, handle: .curveInsert(9), to: CGPoint(x: 304, y: 55))
+    check(extra.editableHandles().contains { $0.handle == .curveAnchor(10) }, "折线加点不受曲线八锚点上限影响")
+    var path = PolylineDraft()
+    let limit = CGRect(x: 0, y: 0, width: 180, height: 140)
+    path.begin(tool: .arrow, at: a)
+    check(path.annotation(style: style) == nil, "只点起点不能留下标注")
+    path.add(b, shift: false, within: limit)
+    path.add(b, shift: false, within: limit)
+    let preview = path.annotation(style: style, preview: CGPoint(x: 124, y: 200), shift: true, within: limit)
+    check(preview?.payload == .arrow(from: a, to: CGPoint(x: 120, y: 140), anchors: [b]),
+          "Shift 约束当前段且预览不越出选区")
+    check(path.annotation(style: style)?.payload == .arrow(from: a, to: b), "预览不改变已确定的折点")
+    path.add(c, shift: false, within: limit)
+    var doc = AnnotationDocument()
+    doc.append(path.annotation(style: style)!)
+    check(doc.objects.first?.payload == payload && doc.undo() && doc.isEmpty && doc.redo() && doc.objects.count == 1,
+          "多段折线作为一个对象撤回与恢复")
+    path.undoVertex()
+    check(path.annotation(style: style)?.payload == .arrow(from: a, to: b), "画到一半可以撤回上一段")
+    path.cancel()
+    check(!path.isActive && path.annotation(style: style) == nil, "取消折线不留草稿")
+    path.begin(tool: .line, at: CGPoint(x: 180, y: 10))
+    path.add(CGPoint(x: 180, y: 140), shift: true, within: limit)
+    check(path.annotation(style: style)?.payload == .line(from: CGPoint(x: 180, y: 10), to: CGPoint(x: 180, y: 140)),
+          "沿右边界向下约束时不会因余弦误差丢失整段")
 }

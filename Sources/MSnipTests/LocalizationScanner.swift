@@ -6,12 +6,41 @@ struct LocalizationScanner {
     private let chars: [Unicode.Scalar]
     private var i = 0
     private var line = 1
+    private var accessModifiers: [Range<Int>] = []
     private(set) var literals: [(range: Range<Int>, value: String)] = []
     private(set) var problems: [String] = []
 
     init(_ source: String) {
         chars = Array(source.unicodeScalars)
         scanCode(untilCloseParen: false)
+    }
+
+    /// 对合并进可执行文件的核心库，普通声明使用模块内默认可见性。只删修饰符和一个空格。
+    /// 不修改 Swift 包本身的 API，不触碰字符串、注释、导入或名为 package 的标识符。
+    func internalizedSource() -> String {
+        var result = String.UnicodeScalarView(), cursor = 0
+        for range in accessModifiers {
+            result.append(contentsOf: chars[cursor..<range.lowerBound])
+            cursor = range.upperBound
+        }
+        result.append(contentsOf: chars[cursor...])
+        return String(result)
+    }
+
+    private func accessModifierEnd() -> Int? {
+        guard i == 0 || chars[i - 1].properties.isWhitespace else { return nil }
+        let end: Int
+        if chars[i...].starts(with: "public ".unicodeScalars) { end = i + 7 }
+        else if chars[i...].starts(with: "package ".unicodeScalars) { end = i + 8 }
+        else { return nil }
+        let next = String(String.UnicodeScalarView(chars[end...].prefix(while: isIdent)))
+        switch next {
+        case "struct", "enum", "class", "protocol", "extension", "typealias", "subscript",
+             "let", "var", "func", "init", "static", "final", "nonisolated", "mutating",
+             "convenience", "private", "fileprivate":
+            return end
+        default: return nil
+        }
     }
 
     /// 保留注释、插值外壳和参数，只替换键字面量（包括引号）。范围和原文均按 Unicode 标量计。
@@ -57,6 +86,11 @@ struct LocalizationScanner {
                 skipRawString()
             case "\"":
                 _ = readString()
+            case "p" where !untilCloseParen && depth == 0:
+                if let end = accessModifierEnd() {
+                    accessModifiers.append(i..<end)
+                    i = end
+                } else { i += 1 }
             case "L" where at(i + 1) == "(" && (i == 0 || !(isIdent(chars[i - 1]) || chars[i - 1] == ".")):
                 let before = String(String.UnicodeScalarView(chars[max(0, i - 5)..<i]))
                 i += 2

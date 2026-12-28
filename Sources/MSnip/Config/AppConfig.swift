@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import Foundation
 import MSnipCore
 import ServiceManagement
@@ -11,8 +12,7 @@ struct AppConfig: Codable {
     var forcePriorityHotKeys: Bool = false
     var globalHotKeyOverrides: [String: HotKeyBindingOverride] = [:]
     var customCanvasKeys: [String: String] = [:]
-    var defaultColorIndex: Int = 0
-    var defaultLineWidth: CGFloat = 3.0
+    var annotations = AnnotationDefaults()
     var lastSaveDirectory: String?
     var recentSaveDirectories: [String] = []
     var colorCopyFormat: ColorCopyFormat = .hex
@@ -22,8 +22,6 @@ struct AppConfig: Codable {
     var preferredRecordingFormat: RecordingFormat = .gif
     var recordInteractionHUD: Bool = true
     var recordingOptions: RecordingOptions = RecordingOptions()
-    var defaultTextCapsule: Bool = false
-    var defaultArrowStyle: ArrowStyle = .classic
     var ocrAutoOpenDualPane: Bool = false
     var ocrPresentation: OCRDefaultPresentation = .auto
     var ocrAutoPolicy: OCRAutoOpenPolicy = .defaultPolicy
@@ -61,6 +59,8 @@ struct AppConfig: Codable {
         case hotKeyPreset, hotKeysEnabled, forcePriorityHotKeys, globalHotKeyOverrides, customCanvasKeys
         case customCaptureCombo, customPinCombo, customOCRCombo
         case defaultColorIndex, defaultLineWidth, lastSaveDirectory, recentSaveDirectories
+        case pickedColor, textSizeStep, redactionSizeStep, shapeStyle, dashed, polyline
+        case lastTool, shapeTool, brushTool, redactionTool
         case colorCopyFormat, showShortcutTips, autoSnapEnabled, autoSnapMode, showMenuBarIcon, preferredRecordingFormat, recordInteractionHUD, recordingOptions, defaultTextCapsule, defaultArrowStyle
         case ocrAutoOpenDualPane, ocrPresentation, ocrPresentationRevision, ocrAutoPolicy, translateAutoOpenDualPane
         case selectionBubbleEnabled, selectionBubblePlacement, selectionBubbleCompactIcon, selectionBubbleActions, selectionBubbleActionOrder, selectionBubbleActionsRevision, selectionSearchEngine, textTranslateShowDictionary, textTranslatePlacement
@@ -114,8 +114,27 @@ struct AppConfig: Codable {
         }
         globalHotKeyOverrides = HotKeyBindingOverride.disablingClashingNewDefaults(overrides, preset: hotKeyPreset, newActions: [.textTranslate, .translateReplace])
         customCanvasKeys = Self.decodeVal(c, [String: String].self, .customCanvasKeys) ?? [:]
-        defaultColorIndex = Self.decodeInt(c, .defaultColorIndex, 0)
-        defaultLineWidth = Self.decodeCGFloat(c, .defaultLineWidth, 3.0)
+        let preset = Self.decodeInt(c, .defaultColorIndex, 0)
+        let colors = RGBAColor.presets
+        let picked = Self.decodeString(c, .pickedColor, "")
+        annotations.style.color = RGBAColor.parseColorString(picked) ?? colors[min(max(0, preset), colors.count - 1)]
+        let width = Self.decodeCGFloat(c, .defaultLineWidth, 3)
+        annotations.style.setSize(width, for: .line)
+        annotations.style.setSize(Self.decodeCGFloat(c, .textSizeStep, width), for: .text)
+        annotations.style.setSize(Self.decodeCGFloat(c, .redactionSizeStep, width), for: .mosaic)
+        annotations.style.shapeStyle = ShapeStyle(rawValue: UInt8(clamping: Self.decodeInt(c, .shapeStyle, 0))) ?? .stroke
+        annotations.style.dashed = Self.decodeBool(c, .dashed, false)
+        annotations.style.polyline = Self.decodeBool(c, .polyline, false)
+        annotations.lastTool = ToolKind(rawValue: Self.decodeInt(c, .lastTool, -1))
+        // 逐组还原。导入的配置若把某一组写成了别组的工具，不能覆盖另一组的有效选择。
+        func choices(_ key: CodingKeys) -> AnnotationToolChoices {
+            var result = AnnotationToolChoices()
+            if let tool = ToolKind(rawValue: Self.decodeInt(c, key, -1)) { result.remember(tool) }
+            return result
+        }
+        annotations.tools.shape = choices(.shapeTool).shape
+        annotations.tools.brush = choices(.brushTool).brush
+        annotations.tools.redaction = choices(.redactionTool).redaction
         lastSaveDirectory = Self.decodeVal(c, String.self, .lastSaveDirectory)
         recentSaveDirectories = Self.decodeVal(c, [String].self, .recentSaveDirectories) ?? []
         colorCopyFormat = Self.decodeVal(c, ColorCopyFormat.self, .colorCopyFormat) ?? .hex
@@ -126,8 +145,8 @@ struct AppConfig: Codable {
         preferredRecordingFormat = Self.decodeVal(c, RecordingFormat.self, .preferredRecordingFormat) ?? .gif
         recordInteractionHUD = Self.decodeBool(c, .recordInteractionHUD, true)
         recordingOptions = Self.decodeVal(c, RecordingOptions.self, .recordingOptions) ?? RecordingOptions()
-        defaultTextCapsule = Self.decodeBool(c, .defaultTextCapsule, false)
-        defaultArrowStyle = ArrowStyle(rawValue: UInt8(clamping: Self.decodeInt(c, .defaultArrowStyle, 0))) ?? .classic
+        annotations.style.textCapsule = Self.decodeBool(c, .defaultTextCapsule, false)
+        annotations.style.arrowStyle = ArrowStyle(rawValue: UInt8(clamping: Self.decodeInt(c, .defaultArrowStyle, 0))) ?? .classic
         let legacyDualOCR = Self.decodeBool(c, .ocrAutoOpenDualPane, false)
         // 已移除的「原位划词」(inPlace) 解码失败，与缺省一样回落到默认的静默直拷
         ocrPresentation = Self.decodeVal(c, OCRDefaultPresentation.self, .ocrPresentation) ?? (legacyDualOCR ? .dualPane : .auto)
@@ -193,8 +212,20 @@ struct AppConfig: Codable {
         try Self.encodeVal(&c, forcePriorityHotKeys, .forcePriorityHotKeys)
         try Self.encodeVal(&c, globalHotKeyOverrides, .globalHotKeyOverrides)
         try Self.encodeVal(&c, customCanvasKeys, .customCanvasKeys)
-        try Self.encodeVal(&c, defaultColorIndex, .defaultColorIndex)
-        try Self.encodeVal(&c, defaultLineWidth, .defaultLineWidth)
+        let style = annotations.style
+        let preset = RGBAColor.presets.firstIndex(of: style.color)
+        try Self.encodeVal(&c, preset ?? 0, .defaultColorIndex)
+        if preset == nil { try Self.encodeVal(&c, style.color.formatted(as: .hex), .pickedColor) }
+        try Self.encodeVal(&c, style.lineWidth, .defaultLineWidth)
+        try Self.encodeVal(&c, style.sliderValue(for: .text), .textSizeStep)
+        try Self.encodeVal(&c, style.sliderValue(for: .mosaic), .redactionSizeStep)
+        try Self.encodeVal(&c, Int(style.shapeStyle.rawValue), .shapeStyle)
+        try Self.encodeVal(&c, style.dashed, .dashed)
+        try Self.encodeVal(&c, style.polyline, .polyline)
+        if let tool = annotations.lastTool { try Self.encodeVal(&c, tool.rawValue, .lastTool) }
+        try Self.encodeVal(&c, annotations.tools.shape.rawValue, .shapeTool)
+        try Self.encodeVal(&c, annotations.tools.brush.rawValue, .brushTool)
+        try Self.encodeVal(&c, annotations.tools.redaction.rawValue, .redactionTool)
         try c.encodeIfPresent(lastSaveDirectory, forKey: .lastSaveDirectory)
         try Self.encodeVal(&c, recentSaveDirectories, .recentSaveDirectories)
         try Self.encodeVal(&c, colorCopyFormat, .colorCopyFormat)
@@ -205,8 +236,8 @@ struct AppConfig: Codable {
         try Self.encodeVal(&c, preferredRecordingFormat, .preferredRecordingFormat)
         try Self.encodeVal(&c, recordInteractionHUD, .recordInteractionHUD)
         try Self.encodeVal(&c, recordingOptions, .recordingOptions)
-        try Self.encodeVal(&c, defaultTextCapsule, .defaultTextCapsule)
-        try Self.encodeVal(&c, Int(defaultArrowStyle.rawValue), .defaultArrowStyle)
+        try Self.encodeVal(&c, style.textCapsule, .defaultTextCapsule)
+        try Self.encodeVal(&c, Int(style.arrowStyle.rawValue), .defaultArrowStyle)
         try Self.encodeVal(&c, ocrPresentation == .dualPane, .ocrAutoOpenDualPane)
         try Self.encodeVal(&c, ocrPresentation, .ocrPresentation)
         try Self.encodeVal(&c, 2, .ocrPresentationRevision)
@@ -243,6 +274,15 @@ struct AppConfig: Codable {
         try Self.encodeVal(&c, ToastDurationPolicy.clamped(toastDurationSeconds), .toastDurationSeconds)
         try Self.encodeVal(&c, CaptureHistoryLimitPolicy.clamped(captureHistoryLimit), .captureHistoryLimit)
         try Self.encodeVal(&c, collageOptions, .collageOptions)
+    }
+
+    /// 双击 ⌘C 会读取首击的复制结果，不能证明菜单取词可用。此时和未绑定快捷键一样引导用户从菜单栏取词。
+    var selectionHelp: String {
+        if hotKeysEnabled, let combo = activeCombo(for: .textTranslate),
+           combo != KeyCombo(keyCode: UInt32(kVK_ANSI_C), carbonModifiers: UInt32(cmdKey), isDoubleTap: true) {
+            return L("工具条没出现？选中文字后按 %@ 翻译，支持增强划词时会提示开启。", combo.displayString)
+        }
+        return L("工具条没出现？选中文字后，从菜单栏打开「划词 / 文本翻译」。")
     }
 
     func activeCombo(for action: GlobalHotKeyAction) -> KeyCombo? {
@@ -360,11 +400,6 @@ struct AppConfig: Codable {
         }
     }
 
-    var selectedColor: RGBAColor {
-        let presets = RGBAColor.presets
-        let idx = min(max(0, defaultColorIndex), presets.count - 1)
-        return presets[idx]
-    }
 }
 
 /// 开机自启管理：优先 SMAppService；注册失败或未以 .app 运行（如 swift run）时回退 LaunchAgents plist
@@ -536,7 +571,7 @@ enum AppConfigPortability {
         MSnip Diagnostic Report
         -----------------------
         App: MSnip v\(ver) (\(build))
-        Bundle: \(Bundle.main.bundlePath)
+        Bundle: \(DiagnosticLogText.sanitize(Bundle.main.bundlePath))
         Architecture: \(arch)
         macOS: \(osVer)
         Code Signature Stable: \(signed ? "Yes" : "Ad-hoc/Dev")

@@ -73,7 +73,7 @@ extension TranslationSettingsWindow {
             in: selCard, onToggle: bindBoolConfig(\.selectionBubbleEnabled) { $0.relayoutOCRLatexCards() }
         )
 
-        // 动态权限轻提醒（仅开启划词工具条且未授「辅助功能」权限时展开）
+        // 同一行先提示辅助功能授权，授权后告诉用户看不到工具条时如何主动取词。
         let axRow = GeekFlippedView(frame: NSRect(x: 0, y: 0, width: cardW, height: 40))
         axRow.autoresizingMask = [.width]
         let axDiv = GeekSurfaceView(frame: NSRect(x: insetX, y: 0, width: cardW - insetX * 2, height: 1), fill: GeekTheme.divider)
@@ -88,11 +88,12 @@ extension TranslationSettingsWindow {
         let axDot = GeekDotLabel.makeStaticRow(
             frame: NSRect(x: insetX, y: 0, width: axBtn.frame.minX - insetX - 10, height: 40),
             dotColor: GeekTheme.amber,
-            text: L("自动划词取词与划词工具条需要「辅助功能」权限")
+            text: ""
         )
         axDot.autoresizingMask = [.width]
         axRow.addSubview(axDot)
-        selCard.addSubview(axRow); ocrLatex.selectionAXHintRow = axRow
+        selCard.addSubview(axRow)
+        ocrLatex.selectionHint = (axRow, axDot, axBtn)
 
         // 划词工具条默认收起形态与位置（上方 / 下方）
         (ocrLatex.selectionCompactRow, ocrLatex.selectionCompactSwitch) = addDynSwitchRow(
@@ -175,7 +176,7 @@ extension TranslationSettingsWindow {
         default:
             if !prof.isConfiguredReady { return L("待填写密钥") }
             if prof.kind.isLLMProtocol {
-                let m = prof.model.trimmingCharacters(in: .whitespacesAndNewlines)
+                let m = prof.model.trimmed
                 return m.isEmpty ? nil : m
             }
             return L("云翻译")
@@ -276,6 +277,13 @@ extension TranslationSettingsWindow {
         let btnW = btn.widthFitting(atLeast: 96)
         btn.frame.size = NSSize(width: btnW, height: 24)
         btn.frame.origin.x = card.frame.maxX - 16 - btnW
+        if let (_, hint, grant) = ocrLatex.selectionHint {
+            let trusted = AXIsProcessTrusted()
+            grant.isHidden = trusted
+            hint.frame.size.width = (trusted ? card.frame.width - 16 : grant.frame.minX - 10) - hint.frame.minX
+            GeekDotLabel.update(hint, dotColor: trusted ? GeekTheme.accent : GeekTheme.amber,
+                                text: trusted ? cfg.selectionHelp : L("自动划词取词与划词工具条需要「辅助功能」权限"))
+        }
     }
 
     func refreshSelectionBarControls(with cfg: AppConfig) {
@@ -395,11 +403,10 @@ extension TranslationSettingsWindow {
         selCard.frame.origin.y = selHeaderY + 24
 
         let bubbleOn = (ocrLatex.selectionBubbleSwitch?.isOn == true)
-        let showAXHint = bubbleOn && !AXIsProcessTrusted()
         let actions = SelectionActionKind.sanitized((appConfigProvider?() ?? AppConfig()).selectionBubbleActions)
         let showSearch = bubbleOn && actions.contains(.search)
         let rows: [(GeekFlippedView?, Bool)] = [
-            (ocrLatex.selectionAXHintRow, showAXHint),
+            (ocrLatex.selectionHint?.row, bubbleOn),
             (ocrLatex.selectionCompactRow, bubbleOn),
             (ocrLatex.selectionPlacementRow, bubbleOn),
             (ocrLatex.selectionActionsRow, bubbleOn),

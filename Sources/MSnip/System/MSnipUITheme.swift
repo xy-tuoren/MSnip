@@ -309,11 +309,95 @@ enum MSnipUITheme {
         ctx.restoreGState()
     }
 
+    /// 自绘符号与系统图标共用模板着色和分辨率缓存。坐标以左上角为原点。
     static func systemSymbol(_ name: String, pointSize: CGFloat = 14.0) -> NSImage? {
-        if name == "msnip.longshot" {
-            return longShotVectorSymbol(pointSize: pointSize)
+        let draw: (CGContext) -> Void
+        let grid: CGFloat
+        switch name {
+        case "msnip.text":      draw = drawTextSymbol; grid = 16
+        case "msnip.longshot":  return longShotVectorSymbol(pointSize: pointSize)
+        case "msnip.ocr":       draw = drawOCRSymbol; grid = 16
+        case "msnip.translate": draw = drawTranslateSymbol; grid = 18
+        default: return NSImage(systemSymbolName: name, accessibilityDescription: nil)
         }
-        return NSImage(systemSymbolName: name, accessibilityDescription: nil)
+        let side = max(12, (pointSize * grid / 14).rounded())
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: true) { rect in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            ctx.saveGState()
+            ctx.scaleBy(x: rect.width / grid, y: rect.height / grid)
+            ctx.setStrokeColor(NSColor.black.cgColor)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            draw(ctx)
+            ctx.restoreGState()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
+    private static func drawTextSymbol(_ ctx: CGContext) {
+        ctx.setLineWidth(1.55)
+        ctx.move(to: CGPoint(x: 2.5, y: 4))
+        ctx.addLine(to: CGPoint(x: 2.5, y: 2))
+        ctx.addLine(to: CGPoint(x: 13.5, y: 2))
+        ctx.addLine(to: CGPoint(x: 13.5, y: 4))
+        ctx.move(to: CGPoint(x: 8, y: 2))
+        ctx.addLine(to: CGPoint(x: 8, y: 14))
+        ctx.move(to: CGPoint(x: 5.5, y: 14))
+        ctx.addLine(to: CGPoint(x: 10.5, y: 14))
+        ctx.strokePath()
+    }
+
+    private static func drawOCRSymbol(_ ctx: CGContext) {
+        ctx.setLineWidth(1.45)
+        for _ in 0..<4 {
+            ctx.move(to: CGPoint(x: 1.5, y: 5))
+            ctx.addArc(tangent1End: CGPoint(x: 1.5, y: 1.5), tangent2End: CGPoint(x: 5, y: 1.5), radius: 1.6)
+            ctx.addLine(to: CGPoint(x: 5, y: 1.5))
+            ctx.translateBy(x: 16, y: 0)
+            ctx.rotate(by: .pi / 2)
+        }
+        ctx.strokePath()
+        ctx.translateBy(x: 8, y: 8)
+        drawLetterA(ctx)
+    }
+
+    private static func drawLetterA(_ ctx: CGContext) {
+        ctx.move(to: CGPoint(x: -3, y: 3.5))
+        ctx.addLine(to: CGPoint(x: -0.15, y: -3.5))
+        ctx.addLine(to: CGPoint(x: 0.15, y: -3.5))
+        ctx.addLine(to: CGPoint(x: 3, y: 3.5))
+        ctx.move(to: CGPoint(x: -2, y: 1.2))
+        ctx.addLine(to: CGPoint(x: 2, y: 1.2))
+        ctx.strokePath()
+    }
+
+    /// 手绘小字形，不依赖系统语言或字体。两个框在交叠处只保留前框的轮廓。
+    private static func drawTranslateSymbol(_ ctx: CGContext) {
+        ctx.setLineWidth(1.3)
+        ctx.move(to: CGPoint(x: 8, y: 8))
+        ctx.addArc(tangent1End: CGPoint(x: 8, y: 0.75), tangent2End: CGPoint(x: 17.25, y: 0.75), radius: 1.4)
+        ctx.addArc(tangent1End: CGPoint(x: 17.25, y: 0.75), tangent2End: CGPoint(x: 17.25, y: 10), radius: 1.4)
+        ctx.addArc(tangent1End: CGPoint(x: 17.25, y: 10), tangent2End: CGPoint(x: 10, y: 10), radius: 1.4)
+        ctx.addLine(to: CGPoint(x: 10, y: 10))
+        let front = CGRect(x: 0.75, y: 8, width: 9.25, height: 9.25)
+        ctx.addPath(CGPath(roundedRect: front, cornerWidth: 1.4, cornerHeight: 1.4, transform: nil))
+        ctx.strokePath()
+        ctx.setLineWidth(1)
+        ctx.move(to: CGPoint(x: 5.25, y: 10.15))
+        ctx.addLine(to: CGPoint(x: 5.55, y: 11.25))
+        ctx.move(to: CGPoint(x: 2.6, y: 11.5))
+        ctx.addLine(to: CGPoint(x: 8.1, y: 11.5))
+        ctx.move(to: CGPoint(x: 3.7, y: 11.6))
+        ctx.addQuadCurve(to: CGPoint(x: 7.9, y: 15.2), control: CGPoint(x: 4.4, y: 14.2))
+        ctx.move(to: CGPoint(x: 7, y: 11.6))
+        ctx.addQuadCurve(to: CGPoint(x: 2.8, y: 15.2), control: CGPoint(x: 6.3, y: 14.2))
+        ctx.strokePath()
+        ctx.translateBy(x: 12.65, y: 5.3)
+        ctx.scaleBy(x: 0.67, y: 0.67)
+        ctx.setLineWidth(1.65)
+        drawLetterA(ctx)
     }
 
     /// 滚动长截图定制矢量模板图标（开口向下的取景框 + 居中向上剪刀，复刻经典长截辨识度并对齐 SF Symbols 线宽）
@@ -640,6 +724,21 @@ extension NSMenu {
 }
 
 extension NSTextField {
+    @MainActor @inline(never)
+    static func msnipLabel(_ text: String, size: CGFloat, color: NSColor) -> NSTextField {
+        msnipLabel(text, size: size, weight: .regular, color: color, align: nil, mono: false, truncate: nil)
+    }
+
+    @MainActor @inline(never)
+    static func msnipLabel(_ text: String, size: CGFloat, weight: NSFont.Weight, color: NSColor) -> NSTextField {
+        msnipLabel(text, size: size, weight: weight, color: color, align: nil, mono: false, truncate: nil)
+    }
+
+    @MainActor @inline(never)
+    static func msnipLabel(_ text: String, size: CGFloat, color: NSColor, truncate: NSLineBreakMode?) -> NSTextField {
+        msnipLabel(text, size: size, weight: .regular, color: color, align: nil, mono: false, truncate: truncate)
+    }
+
     @MainActor @inline(never)
     static func msnipLabel(
         _ text: String = "", size: CGFloat, weight: NSFont.Weight = .regular,

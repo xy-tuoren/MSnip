@@ -46,6 +46,8 @@ public final class SmartClipboardProjectionManager {
         }
     }
 
+    public var filenameTemplate: String = SaveFilenameTemplate.defaultTemplate
+
     public var isAdaptiveEnabled: Bool = true {
         didSet {
             if !isAdaptiveEnabled {
@@ -115,7 +117,9 @@ public final class SmartClipboardProjectionManager {
             cancelPendingTasks()
             trackedBacking?.releaseAll()
             trackedBacking = ClipboardImageBacking(cgImage: image, scaleFactor: 2.0)
-            trackedFileBox = ClipboardFileBox()
+            trackedFileBox = ClipboardFileBox(
+                filenameTemplate: filenameTemplate, pixelWidth: image.width, pixelHeight: image.height
+            )
             isForcedPathMode = false
         } else {
             guard checkOwnershipOrClear(), !isForcedPathMode else { return }
@@ -146,7 +150,9 @@ public final class SmartClipboardProjectionManager {
 
         trackedBacking?.releaseAll()
         trackedBacking = ClipboardImageBacking(cgImage: cgImage, scaleFactor: max(1.0, scaleFactor))
-        trackedFileBox = ClipboardFileBox()
+        trackedFileBox = ClipboardFileBox(
+            filenameTemplate: filenameTemplate, pixelWidth: cgImage.width, pixelHeight: cgImage.height
+        )
         isForcedPathMode = forceIncludePath
 
         if forceIncludePath {
@@ -189,9 +195,11 @@ public final class SmartClipboardProjectionManager {
         return owned
     }
 
-    public func endTransientPasteboardBorrow(restoreOwnedProjection: Bool) {
+    /// 只有本次确实重挂了借用前的投影，且仍拥有剪贴板才返回 true。
+    @discardableResult
+    public func endTransientPasteboardBorrow(restoreOwnedProjection: Bool) -> Bool {
         transientBorrowDepth = max(0, transientBorrowDepth - 1)
-        guard transientBorrowDepth == 0 else { return }
+        guard transientBorrowDepth == 0 else { return false }
         let resume = resumeAfterBorrow
         resumeAfterBorrow = nil
         if restoreOwnedProjection, trackedBacking != nil, trackedFileBox != nil {
@@ -200,9 +208,10 @@ public final class SmartClipboardProjectionManager {
         }
         // 借用期间暂停的计时器要接着跑：否则刚在终端粘贴过的截图会一直停在「路径」模式。
         // ⌘V 后的补粘贴只在几十毫秒内有意义，借用结束时已过期，不再恢复
-        guard let resume, checkOwnershipOrClear() else { return }
+        guard let resume, checkOwnershipOrClear() else { return false }
         if let pid = resume.revertPID { scheduleOpaqueEditorRevert(expectedPID: pid) }
         if resume.refreshProbe { handleImageConsumedInEditor() }
+        return restoreOwnedProjection
     }
 
     // MARK: - Observers & State Transitions
@@ -443,7 +452,7 @@ public final class SmartClipboardProjectionManager {
             guard generation.isCurrent(token) else { return }
             let focus = EditorTerminalFocusDetector.detectFocusedTarget(pid: pid)
             guard generation.isCurrent(token) else { return }
-            DispatchQueue.main.async {
+            DispatchQueue.onMain {
                 MainActor.assumeIsolated {
                     guard generation.isCurrent(token) else { return }
                     onComplete(focus)
@@ -520,7 +529,7 @@ public final class SmartClipboardProjectionManager {
             return driver.scheduleDelay(delay, action: action)
         }
         let work = DispatchWorkItem { runOnMain { action() } }
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        DispatchQueue.mainAfter(delay, execute: work)
         return work
     }
 

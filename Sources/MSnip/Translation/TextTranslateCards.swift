@@ -314,6 +314,8 @@ final class TranslationResultCardView: NSView, NSViewToolTipOwner {
     let cardKey: String
     let profileID: UUID?
     var isParallelCard: Bool
+    /// 仅单引擎的增强划词提示占用卡片底部。流式翻译重排正文时保留这段空间。
+    var selectionInset: CGFloat = 0
     var isSelectedCard = false
     var isCollapsed: Bool = false { didSet { syncCollapseVisualState() } }
     /// 这张卡片显示的是完整译文（不是占位、流式中途或错误信息）；只有这时才能复制或回填
@@ -556,7 +558,7 @@ final class TranslationResultCardView: NSView, NSViewToolTipOwner {
 
         scrollView.isHidden = collapsed
         if !collapsed {
-            scrollView.frame = NSRect(x: 4, y: 2, width: max(20, W - 8), height: max(28, hdrY - 3))
+            scrollView.frame = NSRect(x: 4, y: 2 + selectionInset, width: max(20, W - 8), height: max(28, hdrY - selectionInset - 3))
             TextCardMetrics.syncTextViewBounds(textView, in: scrollView)
             if isParallelCard, scrollView.contentView.bounds.origin != .zero {
                 scrollView.contentView.scroll(to: .zero)

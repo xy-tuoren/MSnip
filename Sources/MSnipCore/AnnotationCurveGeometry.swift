@@ -31,13 +31,15 @@ public enum AnnotationCurve {
         return pts
     }
 
-    /// 将 `[from] + anchors + [to]` 转换为连续平滑的三次贝塞尔段序列
-    public static func segments(from: CGPoint, to: CGPoint, anchors: [CGPoint]) -> [CubicSegment] {
-        if anchors.isEmpty {
-            let c1 = CGPoint(x: from.x + (to.x - from.x) / 3.0, y: from.y + (to.y - from.y) / 3.0)
-            let c2 = CGPoint(x: from.x + (to.x - from.x) * (2.0 / 3.0), y: from.y + (to.y - from.y) * (2.0 / 3.0))
-            return [CubicSegment(p0: from, c1: c1, c2: c2, p3: to)]
-        }
+    /// 折线段的控制点按三等分共线，复用箭杆裁切并保留转角与中点。
+    private static func straight(_ a: CGPoint, _ b: CGPoint) -> CubicSegment {
+        let dx = (b.x - a.x) / 3, dy = (b.y - a.y) / 3
+        return CubicSegment(p0: a, c1: CGPoint(x: a.x + dx, y: a.y + dy),
+                            c2: CGPoint(x: b.x - dx, y: b.y - dy), p3: b)
+    }
+
+    public static func segments(from: CGPoint, to: CGPoint, anchors: [CGPoint], angular: Bool = false) -> [CubicSegment] {
+        if anchors.isEmpty { return [straight(from, to)] }
         let pts = controlPoints(from: from, to: to, anchors: anchors)
         let n = pts.count
         var out: [CubicSegment] = []
@@ -45,6 +47,7 @@ public enum AnnotationCurve {
         for i in 0..<(n - 1) {
             let q1 = pts[i]
             let q2 = pts[i + 1]
+            if angular { out.append(straight(q1, q2)); continue }
             let q0 = (i > 0) ? pts[i - 1] : CGPoint(x: 2 * q1.x - q2.x, y: 2 * q1.y - q2.y)
             let q3 = (i + 2 < n) ? pts[i + 2] : CGPoint(x: 2 * q2.x - q1.x, y: 2 * q2.y - q1.y)
 
@@ -90,8 +93,9 @@ public enum AnnotationCurve {
         return out
     }
 
-    public static func polyline(from: CGPoint, to: CGPoint, anchors: [CGPoint], stepsPerSegment: Int = 16) -> [CGPoint] {
+    public static func polyline(from: CGPoint, to: CGPoint, anchors: [CGPoint], angular: Bool = false, stepsPerSegment: Int = 16) -> [CGPoint] {
         if anchors.isEmpty { return [from, to] }
+        if angular { return controlPoints(from: from, to: to, anchors: anchors) }
         return sample(segments: segments(from: from, to: to, anchors: anchors), stepsPerSegment: stepsPerSegment)
     }
 
@@ -224,12 +228,12 @@ public enum AnnotationCurve {
     }
 
     /// 构造渐宽燕尾实心箭头闭合路径（直箭头与多锚点曲线箭头共用同一几何算法）
-    public static func taperedArrowPath(polyline: [CGPoint], lineWidth: CGFloat) -> CGPath? {
+    public static func taperedArrowPath(polyline: [CGPoint], lineWidth: CGFloat, headLimit: CGFloat = .infinity) -> CGPath? {
         guard polyline.count >= 2 else { return nil }
         let totalLen = arcLength(of: polyline)
         guard totalLen >= 2.0, let tip = polyline.last else { return nil }
 
-        let headLen = min(totalLen * 0.88, max(13.0, lineWidth * 4.4))
+        let headLen = min(headLimit, totalLen * 0.88, max(13.0, lineWidth * 4.4))
         let halfWing = headLen * 0.44
         let notchBack = headLen * 0.72
         let tailHalfW = max(0.85, lineWidth * 0.24)
@@ -329,8 +333,9 @@ public enum AnnotationCurve {
         ctx.saveGState()
         applyAnnotationShadow(in: ctx)
         if style.dashed { ctx.setLineDash(phase: 0, lengths: dashLengths(for: style.lineWidth)) }
-        if anchors.isEmpty {
+        if anchors.isEmpty || style.polyline {
             ctx.move(to: from)
+            for p in anchors { ctx.addLine(to: p) }
             ctx.addLine(to: to)
         } else {
             let segs = segments(from: from, to: to, anchors: anchors)
@@ -396,8 +401,10 @@ public enum AnnotationCurve {
     }
 
     public static func drawArrow(from: CGPoint, to: CGPoint, anchors: [CGPoint], style: AnnotationStyle, in ctx: CGContext) {
-        let segs = segments(from: from, to: to, anchors: anchors)
-        let poly = anchors.isEmpty ? [from, to] : sample(segments: segs, stepsPerSegment: 16)
+        let angular = style.polyline && !anchors.isEmpty
+        let segs = segments(from: from, to: to, anchors: anchors, angular: angular)
+        let poly = angular || anchors.isEmpty ? controlPoints(from: from, to: to, anchors: anchors)
+                                              : sample(segments: segs, stepsPerSegment: 16)
         let totalLen = arcLength(of: poly)
         guard totalLen >= 1.0 else { return }
 
@@ -408,27 +415,39 @@ public enum AnnotationCurve {
 
         let lw = style.lineWidth
         let dash = style.dashed ? dashLengths(for: lw) : []
+        // 箭尖不能跨拐点取方向。编辑时可把拐点拖到端点上，此时沿相邻的非零线段定向。
+        func headLimit(start: Bool) -> CGFloat {
+            guard angular else { return .infinity }
+            let tip = start ? from : to
+            for i in 1..<poly.count {
+                let p = poly[start ? i : poly.count - 1 - i]
+                let length = hypot(p.x - tip.x, p.y - tip.y)
+                if length > 1e-4 { return length }
+            }
+            return 0
+        }
+        let endLimit = headLimit(start: false)
 
         switch style.arrowStyle {
         case .tapered:
-            if !style.dashed, let path = taperedArrowPath(polyline: poly, lineWidth: lw) {
+            if !style.dashed, let path = taperedArrowPath(polyline: poly, lineWidth: lw, headLimit: endLimit) {
                 ctx.addPath(path); ctx.fillPath()
             } else {
-                let headLen = min(totalLen * 0.88, max(13.0, lw * 4.4))
+                let headLen = min(endLimit, totalLen * 0.88, max(13.0, lw * 4.4))
                 strokeTrimmedShaft(segments: segs, trimStart: 0, trimEnd: headLen * 0.65, cap: .round, dash: dash, in: ctx)
                 fillArrowHead(tip: to, anchorBack: pointFromEnd(headLen, along: poly), headLen: headLen, swallowtail: true, in: ctx)
             }
         case .classic:
-            let headLen = min(totalLen, max(12.0, lw * 4.2))
+            let headLen = min(endLimit, totalLen, max(12.0, lw * 4.2))
             let depth = min(headLen * 0.5, max(1.0, lw * 0.4))
             strokeTrimmedShaft(segments: segs, trimStart: 0, trimEnd: max(0, headLen - depth), cap: .butt, dash: dash, in: ctx)
             fillArrowHead(tip: to, anchorBack: pointFromEnd(headLen, along: poly), headLen: headLen, swallowtail: false, in: ctx)
         case .openV:
-            let headLen = min(totalLen * 0.85, max(11.0, lw * 3.8))
-            strokeTrimmedShaft(segments: segs, trimStart: 0, trimEnd: min(totalLen * 0.25, lw * 0.35), cap: .round, dash: dash, in: ctx)
+            let headLen = min(endLimit, totalLen * 0.85, max(11.0, lw * 3.8))
+            strokeTrimmedShaft(segments: segs, trimStart: 0, trimEnd: min(endLimit * 0.25, totalLen * 0.25, lw * 0.35), cap: .round, dash: dash, in: ctx)
             strokeOpenVHead(tip: to, anchorBack: pointFromEnd(headLen, along: poly), headLen: headLen, in: ctx)
         case .double:
-            let headLen = min(totalLen * 0.44, max(12.0, lw * 4.0))
+            let headLen = min(headLimit(start: true), endLimit, totalLen * 0.44, max(12.0, lw * 4.0))
             let depth = min(headLen * 0.5, max(1.0, lw * 0.4))
             let trim = max(0, headLen - depth)
             strokeTrimmedShaft(segments: segs, trimStart: trim, trimEnd: trim, cap: .butt, dash: dash, in: ctx)

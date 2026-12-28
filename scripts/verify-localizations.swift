@@ -19,7 +19,7 @@ struct VerifyLocalizations {
             return raw
         }
         let english = table("en")
-        let keys = english.keys.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+        let keys = IndexedStrings.orderedKeys(english)
         guard keys.count == BundledLocalization.count else { fail("键数量不匹配") }
         // 先保存打包后各个重载的结果，再切换繁体词组表，避免覆盖正在核对的主 Bundle。
         let actual = keys.indices.map { id in

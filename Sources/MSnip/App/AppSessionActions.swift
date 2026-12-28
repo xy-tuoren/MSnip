@@ -46,6 +46,7 @@ extension AppController {
         c.onFontSizeChanged = { [weak self] sz in self?.textTranslateFontSize = sz }
         c.showDictionaryProvider = { [weak self] in self?.config.textTranslateShowDictionary ?? true }
         c.windowPlacementProvider = { [weak self] in self?.config.textTranslatePlacement ?? .followCursor }
+        c.canEnableSelection = { [weak self] in self?.config.selectionBubbleEnabled == true && AXIsProcessTrusted() }
         c.textTranslateHotKeyProvider = { [weak self] in
             guard let self, self.config.hotKeysEnabled else { return nil }
             return self.config.activeCombo(for: .textTranslate)?.displayString
@@ -99,21 +100,30 @@ extension AppController {
         selectionBubbleController.onDisableBubble = { [weak self] in
             guard let self else { return }
             self.config.selectionBubbleEnabled = false; self.config.save()
-            self.selectionBubbleController.syncEnabled(false); self.settingsSlot.loaded?.refreshOCRAndLatexUI()
+            self.syncSelectionBubble(); self.settingsSlot.loaded?.refreshOCRAndLatexUI()
             let keyHint = self.config.hotKeysEnabled ? self.config.activeCombo(for: .textTranslate)?.displayString : nil
             let msg = keyHint.map { L("已关闭划词工具条 · 仍可按 %@ 划词翻译", $0) } ?? L("已关闭划词工具条")
             ToastHUD.show(message: msg, actionTitle: L("设置 ›")) { [weak self] in self?.translationSettings.show(tab: .ocrAndLatex) }
         }
+        syncSelectionBubble()
+    }
+
+    func syncSelectionBubble() {
         selectionBubbleController.syncEnabled(config.selectionBubbleEnabled)
+        textTranslateSlot.loaded?.refreshSelectionAvailability()
     }
 
     func makePermissionGuide() -> PermissionGuideController {
         let g = PermissionGuideController()
+        g.selectionHelp = { [weak self] in
+            guard let self, self.config.selectionBubbleEnabled else { return nil }
+            return self.config.selectionHelp
+        }
         g.onWillOpenSystemSettings = { [weak self] in self?.settingsSlot.loaded?.autoClose.keepOpenForExternalAction() }
         g.onPermissionChanged = { [weak self] in
             guard let self else { return }
             self.hotKeyManager.apply(config: self.config)
-            self.selectionBubbleController.syncEnabled(self.config.selectionBubbleEnabled)
+            self.syncSelectionBubble()
             self.rebuildMenu()
             self.settingsSlot.loaded?.refreshPermissionsRows()
             self.settingsSlot.loaded?.refreshOCRAndLatexUI()
@@ -153,9 +163,11 @@ extension AppController {
             let oldHistoryLimit = self.config.captureHistoryLimit
             let oldShowMenuBarIcon = self.config.showMenuBarIcon
             mutate(&self.config)
+            self.annotationSettings.restore(self.config.annotations)
             let saved = self.config.save()
             w?.appConfigSaveFailed = !saved
             SmartClipboardProjectionManager.shared.isAdaptiveEnabled = self.config.terminalPasteAdaptEnabled
+            SmartClipboardProjectionManager.shared.filenameTemplate = self.config.filenameTemplate
             ToastHUD.configuredDurationSeconds = self.config.toastDurationSeconds
             if self.config.showMenuBarIcon != oldShowMenuBarIcon {
                 self.applyMenuBarIconVisibility(announce: true)
@@ -174,7 +186,7 @@ extension AppController {
                 self.shelfController.refreshIfVisible()
             }
             self.collageSlot.loaded?.options = self.config.collageOptions
-            self.selectionBubbleController.syncEnabled(self.config.selectionBubbleEnabled)
+            self.syncSelectionBubble()
             self.hotKeyManager.apply(config: self.config)
             self.rebuildMenu()
             self.settingsSlot.loaded?.refreshTextTranslateHotKeyBadge()
@@ -190,7 +202,7 @@ extension AppController {
             guard let self else { return }
             self.updateChecker.checkSilently()
             if MSnipLaunchOrigin.shouldShowQuickTipsOnSettingsOpen(hasSeenQuickTips: QuickTipsWindowController.hasSeenTips) {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self] in
+                DispatchQueue.mainAfter(0.14) { [weak self] in
                     guard let self, let settings = self.settingsSlot.loaded, settings.isWindowVisible else { return }
                     self.showQuickTips()
                 }
@@ -205,6 +217,7 @@ extension AppController {
 
     func makeCollageStudio() -> CollageStudioController {
         let c = CollageStudioController()
+        c.inlineEditor.annotationSettings = annotationSettings
         c.options = config.collageOptions
         c.historyRingProvider = { [weak self] in self?.historyRing }
         c.onOptionsChanged = { [weak self] opts in
@@ -295,7 +308,7 @@ extension AppController {
     func setupShelfAndRemoteIPC() {
         if config.topShelfTriggerMode != .manualOnly {
             _ = shelfController
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            DispatchQueue.mainAfter(0.35) { [weak self] in
                 MainActor.assumeIsolated { self?.shelfController.presentInitiallyIfNeeded() }
             }
         }
@@ -304,7 +317,7 @@ extension AppController {
             name: Notification.Name(MSnipLaunchCommand.ipcNotificationName), object: nil
         )
         if let initialCmd = MSnipLaunchCommand.parse(arguments: CommandLine.arguments), initialCmd != .tray {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) { [weak self] in
+            DispatchQueue.mainAfter(0.28) { [weak self] in
                 MainActor.assumeIsolated { self?.executeLaunchCommand(initialCmd) }
             }
         }
@@ -472,10 +485,11 @@ extension AppController {
                 sourceApp: grab.sourceApp,
                 needsAccessibilityHint: grab.needsAccessibilityHint,
                 anchorPoint: anchorPoint,
-                isEditableSelection: grab.isEditableSelection
+                isEditableSelection: grab.isEditableSelection,
+                restoredMenuText: grab.restoredMenuText
             )
             if grab.copyBlocked {
-                ToastHUD.show(message: L("读不到选中的文字"), subtitle: L("远程桌面或虚拟机里请先复制，再粘贴到翻译小窗"))
+                ToastHUD.show(message: L("读不到选中的文字"), subtitle: L("请手动复制到翻译小窗，图片或扫描件可用截图翻译"))
             }
         }
     }
@@ -489,7 +503,7 @@ extension AppController {
             let live = pin.pinContentView.liveTextView
             guard !live.isHiddenOrHasHiddenAncestor, live.hasSelection else { return nil }
             let txt = live.selectedText
-            return txt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : txt
+            return txt.trimmed.isEmpty ? nil : txt
         }
         guard externalFrontApp == nil else { return nil }
         if settingsSlot.loaded?.window === window || textTranslateSlot.loaded?.window === window {
@@ -509,7 +523,7 @@ extension AppController {
         if let live = view as? LiveTextImageView {
             guard live.hasSelection else { return nil }
             let txt = live.selectedText
-            return txt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : txt
+            return txt.trimmed.isEmpty ? nil : txt
         }
         for sub in view.subviews {
             if let hit = visibleLiveTextSelection(in: sub) { return hit }

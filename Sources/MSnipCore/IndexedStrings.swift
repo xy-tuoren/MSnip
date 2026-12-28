@@ -1,10 +1,19 @@
 import CryptoKit
 import Foundation
 
-/// 打包时按中文键的 UTF-8 顺序排列，每条以 NUL 结束。只保存一份字节和各条起点。
+/// 简中和英文按同一编号顺序打包，每条以 NUL 结束。只保存一份字节和各条起点。
 package struct IndexedStrings: Sendable {
     private let bytes: [UInt8]
     private let offsets: [Int]
+
+    /// 打包和校验时把英文前缀相同的文案放在一起，便于压缩。译文相同时按中文键区分。
+    package static func orderedKeys(_ english: [String: String]) -> [String] {
+        english.sorted {
+            let a = $0.value.utf8, b = $1.value.utf8
+            if a.elementsEqual(b) { return $0.key.utf8.lexicographicallyPrecedes($1.key.utf8) }
+            return a.lexicographicallyPrecedes(b)
+        }.map(\.key)
+    }
 
     package static func digest(_ data: Data) -> String {
         SHA256.hash(data: data).withUnsafeBytes { Data($0).base64EncodedString() }

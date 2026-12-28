@@ -58,7 +58,7 @@ extension OCRResultController {
             }
         }
         pendingAutoCloseWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: work)
+        DispatchQueue.mainAfter(0.08, execute: work)
     }
 
     func buildOCREngineControls(in container: NSView) {
@@ -475,7 +475,7 @@ extension OCRResultController {
     }
 
     func currentTranslationSignature() -> String {
-        let source = textView?.string.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let source = textView?.string.trimmed ?? ""
         let cfg = TranslationService.shared.settings
         let eng = (selectedEngineID ?? cfg.resolvedActiveProfile?.id)?.uuidString ?? "auto"
         let srcLang = (selectedSourceLang ?? .auto).rawValue
@@ -498,7 +498,7 @@ extension OCRResultController {
             refreshTranslationPopups()
             relayoutContent()
             let curSig = currentTranslationSignature()
-            let existing = transTextView.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            let existing = transTextView.string.trimmed
             if lastTranslationFailed || lastTranslatedSignature != curSig || existing.isEmpty {
                 triggerStreamingTranslation()
             }
@@ -514,7 +514,7 @@ extension OCRResultController {
     func triggerStreamingTranslation() {
         guard isTranslationActive else { return }
         resetTranslation()
-        let source = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        let source = textView.string.trimmed
         guard !source.isEmpty else {
             transTextView.string = L("等待识别原文…")
             relayoutContent()
@@ -627,11 +627,18 @@ extension GeekButton {
             let w = (symW > pillHeight - 4) ? ceil(symW) + 8 : pillHeight
             return NSSize(width: max(pillHeight, w), height: pillHeight)
         }
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: fontSize, weight: .medium)]
-        let tw = (title as NSString).size(withAttributes: attrs).width
-        let iconW: CGFloat = symbolName != nil ? (fontSize + 3.5) : 0
-        let hPad: CGFloat = pillHeight <= 20 ? 13 : (pillHeight <= 24 ? 16 : 18)
-        return NSSize(width: ceil(tw + iconW + hPad), height: pillHeight)
+        return NSSize(width: resultLabelWidth(title), height: pillHeight)
+    }
+
+    private var resultLabelFont: NSFont {
+        .systemFont(ofSize: fontSize, weight: (isPrimaryAccent || isToggledOn || style == .accent) ? .semibold : .medium)
+    }
+
+    func resultLabelWidth(_ value: String) -> CGFloat {
+        let tw = (value as NSString).size(withAttributes: [.font: resultLabelFont]).width
+        let iconW: CGFloat = customIconDrawer != nil ? 18 + ResultControlSpacing.iconTitle : (symbolName != nil ? fontSize + 3.5 : 0)
+        let hPad: CGFloat = usesMonochromePill ? 26 : (pillHeight <= 20 ? 13 : (pillHeight <= 24 ? 16 : 18))
+        return ceil(tw + iconW + hPad)
     }
 
     func drawResultPill(in ctx: CGContext) {
@@ -640,7 +647,15 @@ extension GeekButton {
 
         ctx.saveGState()
         let fg: NSColor
-        if isBorderless {
+        if usesMonochromePill {
+            let fill = ResultTheme.inkPrimary.withAlphaComponent(hovered ? 0.84 : 1)
+            ctx.fillRoundedRect(r, radius: r.height / 2, color: fill.cgColor)
+            fg = ResultTheme.canvasBg
+        } else if style == .accent {
+            let fill = ResultTheme.accent.withAlphaComponent(hovered ? 0.18 : 0.12)
+            ctx.fillRoundedRect(r, radius: cornerR, color: fill.cgColor)
+            fg = ResultTheme.secondaryActionInk
+        } else if isBorderless {
             if isToggledOn || hovered {
                 let fill = isToggledOn ? ResultTheme.accent.withAlphaComponent(0.12) : ResultTheme.inkPrimary.withAlphaComponent(0.08)
                 ctx.fillRoundedRect(r, radius: cornerR, color: fill.cgColor)
@@ -672,15 +687,18 @@ extension GeekButton {
             return
         }
 
-        let font = NSFont.systemFont(ofSize: fontSize, weight: (isPrimaryAccent || isToggledOn) ? .semibold : .medium)
+        let font = resultLabelFont
         let symPt = max(9.5, fontSize - 0.5)
         let symEntry = symbolName.flatMap { GeekTheme.symbolEntry($0, pointSize: symPt, weight: .medium) }
-        let iconW = symEntry?.pointSize.width ?? 0
-        let gap = symEntry != nil ? ResultControlSpacing.iconTitle : 0
+        let iconW = customIconDrawer != nil ? 18 : (symEntry?.pointSize.width ?? 0)
+        let gap = iconW > 0 ? ResultControlSpacing.iconTitle : 0
         let textW = GeekTheme.measureTextWidth(title, font: font)
         var startX = max(5, GeekTheme.snap((bounds.width - (iconW + gap + textW)) * 0.5))
 
-        if let sym = symbolName, symEntry != nil {
+        if let drawIcon = customIconDrawer {
+            drawIcon(ctx, CGRect(x: startX, y: (bounds.height - iconW) / 2, width: iconW, height: iconW), fg)
+            startX += iconW + gap
+        } else if let sym = symbolName, symEntry != nil {
             GeekTheme.drawSymbol(sym, pointSize: symPt, weight: .medium, in: CGRect(x: startX, y: 0, width: iconW, height: bounds.height), alpha: 0.96, tint: fg)
             startX += iconW + gap
         }

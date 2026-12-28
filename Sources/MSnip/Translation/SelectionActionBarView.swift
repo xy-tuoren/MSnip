@@ -5,7 +5,7 @@ import MSnipCore
 
 /// PopClip 风格划词悬浮动作胶囊（单动作自动退化为 26×26 圆形译标，多动作展示 28pt 高毛玻璃/液态玻璃胶囊）
 final class SelectionActionBarView: NSView, GeekAXItemOwner {
-    static let singleSize = NSSize(width: 26, height: 26)
+    static let singleSize = SelectionBubblePlacement.singleSize
     static let barHeight: CGFloat = 28
     private static let horizontalPad: CGFloat = 4
     private static let slotWidth: CGFloat = 28
@@ -16,6 +16,7 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
     private static let dividerGap: CGFloat = 7
 
     let actions: [SelectionResolvedAction]
+    let fullSize: NSSize
     let isCompactTrigger: Bool
     var onTrigger: ((SelectionResolvedAction, SelectionCopyMode) -> Void)?
     var onCancel: (() -> Void)?
@@ -39,11 +40,8 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
     }
     private let copyIndex: Int?
     let primaryIndex: Int
-    var primaryAnchorX: CGFloat {
-        slotRects.indices.contains(primaryIndex) ? slotRects[primaryIndex].midX : bounds.width * 0.5
-    }
     private let canMerge: Bool
-    private let iconRects: [NSRect]
+    let iconRects: [NSRect]
     let slotRects: [NSRect]
     private lazy var buttons = actions.indices.map { GeekActionAXItem(parent: self, role: .button, index: $0) }
     func axLabel(at i: Int) -> String? { actions.indices.contains(i) ? actions[i].title : nil }
@@ -84,13 +82,17 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 
-    init(actions: [SelectionResolvedAction], selection: String = "", scale: CGFloat = 2, isCompactTrigger: Bool = false, primaryIndex: Int = 0) {
+    init(actions: [SelectionResolvedAction], selection: String = "", scale: CGFloat = 2,
+         isCompactTrigger: Bool = false, expandedWidth: CGFloat? = nil, expandingLeft: Bool = false) {
         self.isCompactTrigger = isCompactTrigger
-        var resolved = isCompactTrigger
-            ? [actions.first ?? .standard(.translate)]
-            : (actions.isEmpty ? [.standard(.translate)] : actions)
-        var resolvedPrimary = isCompactTrigger ? 0 : min(max(0, primaryIndex), max(0, resolved.count - 1))
-        // 复制的副按钮跟随主按钮移动，不作为单独的设置项（右下小标收起态始终保持 26×26 单圆标）。
+        var resolved = actions.isEmpty ? [.standard(.translate)] : actions
+        var resolvedPrimary = 0
+        if isCompactTrigger {
+            resolved = [resolved[0]]
+        } else if expandedWidth != nil {
+            (resolved, resolvedPrimary) = SelectionBubblePlacement.centeredExpansionOrder(for: resolved, expandingLeft: expandingLeft)
+        }
+        // 复制的副按钮跟随主按钮移动，收起态只显示首个动作。
         copyIndex = isCompactTrigger ? nil : resolved.firstIndex(of: .standard(.copy))
         if let copy = copyIndex {
             resolved.insert(.copyMenu, at: copy + 1)
@@ -106,7 +108,7 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
         var start = 0
         for (index, action) in resolved.enumerated() {
             if index > 0, resolved[index - 1].isContextInjected != action.isContextInjected {
-                Self.balance(&slots, from: start, actions: resolved, scale: scale)
+                if expandedWidth == nil { Self.balance(&slots, from: start, actions: resolved, scale: scale) }
                 start = index
                 dividers.append(x + Self.dividerGap * 0.5)
                 x += Self.dividerGap
@@ -124,7 +126,13 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
             slots.append(NSRect(x: x, y: 0, width: width, height: height))
             x += width
         }
-        Self.balance(&slots, from: start, actions: resolved, scale: scale)
+        if let expandedWidth, !single {
+            Self.center(&slots, dividers: &dividers, primary: resolvedPrimary, width: expandedWidth, scale: scale)
+        } else {
+            Self.balance(&slots, from: start, actions: resolved, scale: scale)
+        }
+        let size = NSSize(width: expandedWidth ?? x + pad, height: height)
+        fullSize = isCompactTrigger ? Self.measuredSize(actions) : size
         self.actions = resolved
         self.iconRects = slots
         self.dividerXs = dividers
@@ -141,10 +149,58 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
             hits[i].size.width = slots[i].maxX - edge
         }
         self.slotRects = hits
-        super.init(frame: NSRect(x: 0, y: 0, width: x + pad, height: height))
+        super.init(frame: NSRect(origin: .zero, size: size))
         setAccessibilityElement(true)
         setAccessibilityRole(.toolbar)
         setAccessibilityLabel(L("划词工具条动作"))
+    }
+
+    /// 只有两项、次项是复制时，40pt 的复制组比半条还宽。把主按钮移到原圆标中心，
+    /// 让复制与下拉在空间充足的一侧展开，不能把用户的原地点击交给它们。
+    func expandedFrame(in full: NSRect) -> NSRect {
+        guard actions.count == 3, let copyIndex, primaryIndex != copyIndex else { return full }
+        return full.offsetBy(dx: full.width / 2 - iconRects[primaryIndex].midX, dy: 0)
+    }
+
+    /// 用原始顺序计入分组和复制下拉，不为预定位加载整条工具的图标。
+    private static func measuredSize(_ actions: [SelectionResolvedAction]) -> NSSize {
+        let copy = actions.contains(.standard(.copy))
+        guard actions.count > 1 || copy else { return singleSize }
+        var width = horizontalPad * 2 + CGFloat(actions.count) * slotWidth
+        if copy { width += copyWidth + menuWidth - slotWidth }
+        // resolvedActions 把上下文动作统一放在常规动作之前。
+        if actions[0].isContextInjected != actions[actions.count - 1].isContextInjected { width += dividerGap }
+        return NSSize(width: width, height: barHeight)
+    }
+
+    /// 展开时主图标对准条的中心。两侧普通按钮分摊余量，复制和下拉保持各自的宽度。
+    private static func center(_ slots: inout [NSRect], dividers: inout [CGFloat], primary: Int,
+                               width: CGFloat, scale: CGFloat) {
+        // 原本贴左的上下文动作移到中间时，两条分隔线共用原来的一份间距。
+        let gap = dividers.count == 2 ? dividerGap / 2 : dividerGap
+        var leftCount: CGFloat = 0, rightCount: CGFloat = 0
+        for i in slots.indices where i != primary && slots[i].width == slotWidth {
+            if i < primary { leftCount += 1 } else { rightCount += 1 }
+        }
+        // 复制图标也画在槽起点后 14pt。每个普通按钮最多让出 6pt，至少保留 22pt 热区。
+        let base = slots[primary].minX - (dividerGap - gap)
+        let room = slotWidth - 22
+        let shift = max(-leftCount * room, min(rightCount * room, (width - slotWidth) / 2 - base))
+        let left = slotWidth + shift / max(1, leftCount)
+        let right = slotWidth - shift / max(1, rightCount)
+        var x = horizontalPad + (leftCount == 0 ? shift : 0)
+        var divider = 0
+        for i in slots.indices {
+            if divider < dividers.count, dividers[divider] < slots[i].minX {
+                dividers[divider] = x + gap / 2
+                x += gap
+                divider += 1
+            }
+            let start = GeekTheme.snap(x, scale: scale)
+            x += i == primary || slots[i].width != slotWidth ? slots[i].width : (i < primary ? left : right)
+            slots[i].origin.x = start
+            slots[i].size.width = GeekTheme.snap(x, scale: scale) - start
+        }
     }
 
     /// 固定首尾图标，平摊中间的空隙。只在最终位置对齐像素，避免逐项舍入累积误差。
@@ -210,7 +266,7 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
         super.updateTrackingAreas()
         for ta in trackingAreas { removeTrackingArea(ta) }
         var opts: NSTrackingArea.Options = [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect]
-        if !isCompactTrigger, let window,
+        if let window,
            bounds.contains(convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)) {
             opts.insert(.assumeInside)
         }
