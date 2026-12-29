@@ -16,7 +16,8 @@ extension LongShotBorderView {
     }
 
     /// 取景框一直让滚轮直达页面。只有编辑阶段、已授权时，才接管从框内开始的左键拖动。
-    func beginEditing(canIntercept: Bool = AXIsProcessTrusted()) {
+    func beginEditing(canIntercept: Bool = AXIsProcessTrusted() && CGPreflightPostEventAccess()) {
+        mouseTapRecovery.reset()
         let mask = [CGEventType.leftMouseDown, .leftMouseDragged, .leftMouseUp].reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
         if canIntercept, let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .defaultTap,
@@ -25,7 +26,23 @@ extension LongShotBorderView {
                 let view = Unmanaged<LongShotBorderView>.fromOpaque(info).takeUnretainedValue()
                 let used = MainActor.assumeIsolated { () -> Bool in
                     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-                        if let tap = view.mouseTap { CGEvent.tapEnable(tap: tap, enable: true) }
+                        guard let tap = view.mouseTap else { return false }
+                        let hasPermission = AXIsProcessTrusted() && CGPreflightPostEventAccess()
+                        let decision = view.mouseTapRecovery.decide(
+                            isUserInputDisable: type == .tapDisabledByUserInput,
+                            hasPermission: hasPermission,
+                            now: ProcessInfo.processInfo.systemUptime
+                        )
+                        switch decision {
+                        case .reenable:
+                            CGEvent.tapEnable(tap: tap, enable: true)
+                        case .disableAndFallback:
+                            CGEvent.tapEnable(tap: tap, enable: false)
+                            let reason = hasPermission ? "repeated-timeout" : "permission-revoked"
+                            DispatchQueue.onMain { [weak view] in
+                                view?.fallbackMouseTapToHoverMonitor(reason: reason)
+                            }
+                        }
                         return false
                     }
                     return view.window?.isVisible == true &&
@@ -35,18 +52,45 @@ extension LongShotBorderView {
             }, userInfo: Unmanaged.passUnretained(self).toOpaque()
         ), let source = CFMachPortCreateRunLoopSource(nil, tap, 0) {
             mouseTap = tap
+            mouseTapSource = source
             CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
             CGEvent.tapEnable(tap: tap, enable: true)
         } else {
-            // 不申请辅助功能。只在指向边缘或标题时让面板接收拖动，正文保持穿透。
-            window?.acceptsMouseMovedEvents = true
-            hoverMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in self?.updateHitArea() }
-            updateHitArea()
+            enableFallbackHoverMonitor()
+        }
+    }
+
+    private func enableFallbackHoverMonitor() {
+        guard hoverMonitor == nil else { return }
+        // 不申请辅助功能。只在指向边缘或标题时让面板接收拖动，正文保持穿透。
+        window?.acceptsMouseMovedEvents = true
+        hoverMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in self?.updateHitArea() }
+        updateHitArea()
+    }
+
+    private func tearDownMouseTap() {
+        if let mouseTap {
+            CGEvent.tapEnable(tap: mouseTap, enable: false)
+            CFMachPortInvalidate(mouseTap)
+            self.mouseTap = nil
+        }
+        if let mouseTapSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), mouseTapSource, .commonModes)
+            self.mouseTapSource = nil
+        }
+    }
+
+    func fallbackMouseTapToHoverMonitor(reason: String) {
+        guard mouseTap != nil else { return }
+        tearDownMouseTap()
+        MSnipLog.warning(.capture, "Long-shot mouse event tap disabled (\(reason)); falling back to hover monitor")
+        if editor != nil {
+            enableFallbackHoverMonitor()
         }
     }
 
     func endEditingSelection() {
-        if let mouseTap { CFMachPortInvalidate(mouseTap); self.mouseTap = nil }
+        tearDownMouseTap()
         if let hoverMonitor { NSEvent.removeMonitor(hoverMonitor); self.hoverMonitor = nil }
         editor = nil
         drag = nil

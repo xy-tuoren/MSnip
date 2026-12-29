@@ -82,6 +82,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     var statusBarMouseMonitor: Any?
     private var lastObservedAXTrusted = false
     private var axRefreshWorkItem: DispatchWorkItem?
+    private let bundleReplacementWatcher = BundleReplacementWatcher()
 
     init(config: AppConfig = .load()) {
         self.config = config
@@ -102,6 +103,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             settings.saveCurrentWindowSize()
             settings.flushActiveSettingsPage()
         }
+        bundleReplacementWatcher.stop()
         selectionBubbleController.shutdown()
         VisionWorkerClient.shared.shutdown()
         config.flushPendingSave()
@@ -191,6 +193,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         }
         setupSelectionBubble()
         hotKeyManager.apply(config: config)
+        bundleReplacementWatcher.start { [weak self] in
+            guard let self else { return }
+            MSnipLog.warning(.app, "Running app bundle was replaced on disk; disabling active event tap")
+            self.hotKeyManager.downgradeActiveTap(reason: "bundle-replaced")
+            self.selectionBubbleController.shutdown()
+            self.settingsSlot.loaded?.refreshPermissionsRows()
+        }
         if config.hotKeysEnabled && !hotKeyManager.failedActions.isEmpty {
             let names = hotKeyManager.failedActions.map(\.rawValue).compactSorted().joined(separator: ", ")
             MSnipLog.warning(.hotkey, "\(hotKeyManager.failedActions.count) global hotkey(s) failed to register: \(names)")
@@ -294,6 +303,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
     private func setupCallbacks() {
         hotKeyManager.delivery.onTrigger = { [weak self] action in self?.handleGlobalHotKey(action) }
+        hotKeyManager.onPriorityTapDegraded = { [weak self] in
+            self?.settingsSlot.loaded?.refreshPermissionsRows()
+        }
         pinManager.onCountChanged = { [weak self] _ in self?.rebuildMenu() }
         pinManager.onSaveImage = { [weak self] img, scale in self?.performInteractiveSave(img: img, scale: scale) }
         pinManager.onQuickSaveImage = { [weak self] img, scale in self?.performQuickSave(img: img, scale: scale) }

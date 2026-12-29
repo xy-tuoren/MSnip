@@ -24,6 +24,7 @@ final class HotKeyManager {
     private static let signature: OSType = 0x4D53_4E50 // 'MSNP'
 
     let delivery = HotKeyDelivery()
+    var onPriorityTapDegraded: (() -> Void)?
     private(set) var isPriorityTapActive: Bool = false
     private(set) var failedActions: [GlobalHotKeyAction] = []
     /// 绑定了双击组合键（如 `⌘C ×2`）但尚未授予辅助功能权限时记录，供设置页精准提示
@@ -33,12 +34,18 @@ final class HotKeyManager {
     private var hotKeyRefs: [UInt32: EventHotKeyRef] = [:]
     private let priorityTap = HotKeyEventTapEngine()
     private let fallbackDoubleMonitor = HotKeyFallbackDoubleTapMonitor()
+    private var lastSingleBindings: [(index: Int, action: GlobalHotKeyAction, combo: KeyCombo)] = []
+    private var lastDoubleModifierMap: [KeyCombo: GlobalHotKeyAction] = [:]
+    private var lastDoubleComboMap: [KeyCombo: GlobalHotKeyAction] = [:]
 
     init() {
         installCarbonHandler()
         priorityTap.onTrigger = delivery.enqueue
         priorityTap.onFreshCopyBeforeDoubleTap = { beforeCount in
             runOnMain { SelectionTextGrabber.noteFreshUserCopy(beforeChangeCount: beforeCount) }
+        }
+        priorityTap.onDegraded = { [weak self] reason in
+            self?.downgradeActiveTap(reason: reason)
         }
         fallbackDoubleMonitor.onTrigger = delivery.enqueue
     }
@@ -72,6 +79,10 @@ final class HotKeyManager {
             }
         }
 
+        lastSingleBindings = singleBindings
+        lastDoubleModifierMap = doubleModifierMap
+        lastDoubleComboMap = doubleComboMap
+
         let wantsTap = !prioritySingleMap.isEmpty || !doubleModifierMap.isEmpty || !doubleComboMap.isEmpty
         var tapStarted = false
         if wantsTap {
@@ -83,41 +94,64 @@ final class HotKeyManager {
             if tapStarted && config.forcePriorityHotKeys {
                 isPriorityTapActive = true
             } else if config.forcePriorityHotKeys && !prioritySingleMap.isEmpty {
-                MSnipLog.warning(.hotkey, "Priority event tap unavailable (accessibility not granted?); falling back to Carbon hotkeys")
+                MSnipLog.warning(.hotkey, "Priority event tap unavailable (accessibility/post-event not granted?); falling back to Carbon hotkeys")
             }
         } else if config.forcePriorityHotKeys {
-            isPriorityTapActive = AXIsProcessTrusted()
+            isPriorityTapActive = AXIsProcessTrusted() && CGPreflightPostEventAccess()
         }
 
         if !tapStarted {
             if !doubleModifierMap.isEmpty || !doubleComboMap.isEmpty {
                 fallbackDoubleMonitor.start(doubleModifiers: doubleModifierMap, localDoubleCombos: doubleComboMap)
             }
-            if !doubleComboMap.isEmpty && !AXIsProcessTrusted() {
+            if !doubleComboMap.isEmpty && !(AXIsProcessTrusted() && CGPreflightPostEventAccess()) {
                 needsAccessibilityActions = Array(doubleComboMap.values)
             }
         }
 
         // 未启用强制优先接管（或 Tap 因未授辅助功能回退）时，所有常规单次热键走 Carbon 注册
         if !isPriorityTapActive {
-            for entry in singleBindings {
-                let hotKeyID = UInt32(entry.index + 1)
-                let eventID = EventHotKeyID(signature: Self.signature, id: hotKeyID)
-                var ref: EventHotKeyRef?
-                let status = RegisterEventHotKey(
-                    entry.combo.keyCode,
-                    entry.combo.carbonModifiers,
-                    eventID,
-                    GetApplicationEventTarget(),
-                    0,
-                    &ref
-                )
-                if status == noErr, let ref {
-                    hotKeyRefs[hotKeyID] = ref
-                } else {
-                    if !failedActions.contains(entry.action) { failedActions.append(entry.action) }
-                    MSnipLog.warning(.hotkey, "RegisterEventHotKey failed action=\(entry.action.rawValue) combo=\(entry.combo.displayString) status=\(status)")
-                }
+            registerCarbonHotKeys(singleBindings)
+        }
+    }
+
+    /// 当主动式 `CGEventTap` 权限失效、连续超时熔断或磁盘 `.app` 被外部替换时，立即彻底销毁 Tap 并降级为 Carbon 热键
+    func downgradeActiveTap(reason: String) {
+        guard priorityTap.isActive || isPriorityTapActive else { return }
+        let wasPriority = isPriorityTapActive
+        priorityTap.stop()
+        isPriorityTapActive = false
+        MSnipLog.warning(.hotkey, "Priority event tap disabled (\(reason)); falling back to Carbon hotkeys")
+        if !lastDoubleModifierMap.isEmpty || !lastDoubleComboMap.isEmpty {
+            fallbackDoubleMonitor.start(doubleModifiers: lastDoubleModifierMap, localDoubleCombos: lastDoubleComboMap)
+        }
+        if !lastDoubleComboMap.isEmpty && !(AXIsProcessTrusted() && CGPreflightPostEventAccess()) {
+            needsAccessibilityActions = Array(lastDoubleComboMap.values)
+        }
+        if wasPriority && hotKeyRefs.isEmpty {
+            registerCarbonHotKeys(lastSingleBindings)
+        }
+        onPriorityTapDegraded?()
+    }
+
+    private func registerCarbonHotKeys(_ singleBindings: [(index: Int, action: GlobalHotKeyAction, combo: KeyCombo)]) {
+        for entry in singleBindings {
+            let hotKeyID = UInt32(entry.index + 1)
+            let eventID = EventHotKeyID(signature: Self.signature, id: hotKeyID)
+            var ref: EventHotKeyRef?
+            let status = RegisterEventHotKey(
+                entry.combo.keyCode,
+                entry.combo.carbonModifiers,
+                eventID,
+                GetApplicationEventTarget(),
+                0,
+                &ref
+            )
+            if status == noErr, let ref {
+                hotKeyRefs[hotKeyID] = ref
+            } else {
+                if !failedActions.contains(entry.action) { failedActions.append(entry.action) }
+                MSnipLog.warning(.hotkey, "RegisterEventHotKey failed action=\(entry.action.rawValue) combo=\(entry.combo.displayString) status=\(status)")
             }
         }
     }
@@ -128,6 +162,9 @@ final class HotKeyManager {
         isPriorityTapActive = false
         failedActions.removeAll()
         needsAccessibilityActions.removeAll()
+        lastSingleBindings.removeAll()
+        lastDoubleModifierMap.removeAll()
+        lastDoubleComboMap.removeAll()
         for (_, ref) in hotKeyRefs {
             UnregisterEventHotKey(ref)
         }
@@ -184,6 +221,7 @@ final class HotKeyManager {
 private final class HotKeyEventTapEngine {
     var onTrigger: ((GlobalHotKeyAction) -> Void)?
     var onFreshCopyBeforeDoubleTap: ((Int) -> Void)?
+    var onDegraded: ((String) -> Void)?
 
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
@@ -191,13 +229,15 @@ private final class HotKeyEventTapEngine {
     private var doubleModifiers: [KeyCombo: GlobalHotKeyAction] = [:]
     private var doubleCombos: [KeyCombo: GlobalHotKeyAction] = [:]
     private var detector = HotKeyDoubleTapDetector()
+    private var recoveryPolicy = EventTapRecoveryPolicy()
+    private var usesActiveInterception = false
     private(set) var isActive: Bool = false
 
     deinit {
         stop()
     }
 
-    /// 尝试启动事件拦截/双击监听；若未授予「辅助功能」权限则返回 `false`（不留任何残留句柄）
+    /// 尝试启动事件拦截/双击监听；若权限不足则返回 `false`（不留任何残留句柄）
     @discardableResult
     func start(
         prioritySingles: [KeyCombo: GlobalHotKeyAction],
@@ -205,20 +245,28 @@ private final class HotKeyEventTapEngine {
         doubleCombos: [KeyCombo: GlobalHotKeyAction]
     ) -> Bool {
         stop()
-        // 先静默确认辅助功能：未授权时创建事件拦截会弹出系统授权框（与权限引导同时出现），直接回退 Carbon / flagsChanged；
-        // 授权后 AppController 收到 com.apple.accessibility.api 通知会重新 apply，自动切回 Tap 模式
-        guard AXIsProcessTrusted() else { return false }
-
         // 安全红线：永不接管系统强制退出 (⌥⌘Esc)
         let forceQuitCombo = KeyCombo(keyCode: UInt32(kVK_Escape), carbonModifiers: UInt32(optionKey | cmdKey))
         var cleanSingles = prioritySingles
         cleanSingles.removeValue(forKey: forceQuitCombo)
         guard !cleanSingles.isEmpty || !doubleModifiers.isEmpty || !doubleCombos.isEmpty else { return false }
 
+        let needsActiveInterception = EventTapRecoveryPolicy.hotKeyTapRequiresActiveInterception(
+            hasPrioritySingles: !cleanSingles.isEmpty,
+            hasDoubleCombos: !doubleCombos.isEmpty
+        )
+        // 先静默确认权限：主动拦截需要辅助功能 + PostEvent 回传权；仅监听双击修饰键走 .listenOnly 零阻塞风险
+        let hasPermission = needsActiveInterception
+            ? (AXIsProcessTrusted() && CGPreflightPostEventAccess())
+            : (AXIsProcessTrusted() || CGPreflightListenEventAccess())
+        guard hasPermission else { return false }
+
         self.prioritySingles = cleanSingles
         self.doubleModifiers = doubleModifiers
         self.doubleCombos = doubleCombos
         self.detector = HotKeyDoubleTapDetector()
+        self.recoveryPolicy.reset()
+        self.usesActiveInterception = needsActiveInterception
 
         let hasDouble = !doubleModifiers.isEmpty || !doubleCombos.isEmpty
         var mask: CGEventMask = (1 << CGEventType.keyDown.rawValue)
@@ -233,7 +281,7 @@ private final class HotKeyEventTapEngine {
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
-            options: .defaultTap,
+            options: needsActiveInterception ? .defaultTap : .listenOnly,
             eventsOfInterest: mask,
             callback: Self.tapCallback,
             userInfo: userInfo
@@ -291,10 +339,30 @@ private final class HotKeyEventTapEngine {
         guard let userInfo else { return Unmanaged.passUnretained(event) }
         let engine = Unmanaged<HotKeyEventTapEngine>.fromOpaque(userInfo).takeUnretainedValue()
 
-        // 长时间待机或偶发超时导致系统自动暂停 Tap 时立即自愈重启用
+        // 系统超时或禁用 Tap 时：先校验权限与短时间连续超时熔断，避免丧失 PostEvent 权限后陷入 5 秒循环锁死
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if engine.isActive, let tap = engine.eventTap {
+            guard engine.isActive, let tap = engine.eventTap else {
+                return Unmanaged.passUnretained(event)
+            }
+            let hasPermission = engine.usesActiveInterception
+                ? (AXIsProcessTrusted() && CGPreflightPostEventAccess())
+                : (AXIsProcessTrusted() || CGPreflightListenEventAccess())
+            let decision = engine.recoveryPolicy.decide(
+                isUserInputDisable: type == .tapDisabledByUserInput,
+                hasPermission: hasPermission,
+                now: ProcessInfo.processInfo.systemUptime
+            )
+            switch decision {
+            case .reenable:
                 CGEvent.tapEnable(tap: tap, enable: true)
+            case .disableAndFallback:
+                engine.isActive = false
+                CGEvent.tapEnable(tap: tap, enable: false)
+                let reason = hasPermission ? "repeated-timeout" : "permission-revoked"
+                DispatchQueue.onMain { [weak engine] in
+                    engine?.stop()
+                    engine?.onDegraded?(reason)
+                }
             }
             return Unmanaged.passUnretained(event)
         }

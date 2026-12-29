@@ -112,6 +112,8 @@ cask "msnip" do
 
   app "MSnip.app"
 ${POSTFLIGHT}
+  uninstall quit: "top.xy.msnip"
+
   zap trash: [
     "~/Library/Application Support/MSnip",
     "~/Library/Caches/top.xy.msnip",

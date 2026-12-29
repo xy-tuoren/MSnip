@@ -23,6 +23,8 @@ cask "msnip" do
         writable_base:  :appdir
   end
 
+  uninstall quit: "top.xy.msnip"
+
   zap trash: [
     "~/Library/Application Support/MSnip",
     "~/Library/Caches/top.xy.msnip",

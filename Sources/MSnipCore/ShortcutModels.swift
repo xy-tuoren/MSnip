@@ -661,3 +661,78 @@ public enum IMEWindowLevelPolicy {
         return candidateSafeLevel
     }
 }
+
+/// `CGEventTap` 被系统禁用（超时或用户输入禁用）时的自愈与熔断策略：
+/// - 权限已失效（如磁盘 `.app` 被外部热覆盖导致 TCC `cdhash` 失配）时立即熔断降级，绝不重开；
+/// - 权限仍正常时允许偶发超时（如系统休眠唤醒）自愈，但短时间窗口内连续超时达到上限时立即熔断，避免 5 秒循环锁死全局输入。
+public struct EventTapRecoveryPolicy: Sendable {
+    public enum Decision: Equatable, Sendable {
+        case reenable
+        case disableAndFallback
+    }
+
+    public let windowSeconds: TimeInterval
+    public let maxTimeoutsInWindow: Int
+    private var recentDisableTimestamps: [TimeInterval] = []
+
+    public init(windowSeconds: TimeInterval = 15.0, maxTimeoutsInWindow: Int = 2) {
+        self.windowSeconds = max(1.0, windowSeconds)
+        self.maxTimeoutsInWindow = max(1, maxTimeoutsInWindow)
+    }
+
+    public mutating func reset() {
+        recentDisableTimestamps.removeAll(keepingCapacity: true)
+    }
+
+    public mutating func decide(
+        isUserInputDisable: Bool,
+        hasPermission: Bool,
+        now: TimeInterval
+    ) -> Decision {
+        guard hasPermission else {
+            recentDisableTimestamps.removeAll(keepingCapacity: true)
+            return .disableAndFallback
+        }
+        // 仅在有真实权限时允许偶发恢复，同时对短时间连续禁用（无论超时还是用户输入禁用）计数熔断
+        recentDisableTimestamps.removeAll { prev in
+            now < prev || (now - prev) > windowSeconds
+        }
+        recentDisableTimestamps.append(now)
+        if recentDisableTimestamps.count >= maxTimeoutsInWindow {
+            return .disableAndFallback
+        }
+        _ = isUserInputDisable
+        return .reenable
+    }
+
+    /// 只有存在需要吞掉按键的单次优先热键或双击组合键（如 `⌘C ×2`）时才需要主动拦截 `.defaultTap`；
+    /// 仅监听双击修饰键（如 `⌘⌘`）时不消费任何事件，应使用 `.listenOnly` 避免阻塞 WindowServer。
+    public static func hotKeyTapRequiresActiveInterception(
+        hasPrioritySingles: Bool,
+        hasDoubleCombos: Bool
+    ) -> Bool {
+        hasPrioritySingles || hasDoubleCombos
+    }
+}
+
+/// 可执行文件在磁盘上的底层 inode 标识，用于检测运行中的 `.app` 是否被外部（如 `brew upgrade` 或访达拖拽）替换
+public struct ExecutableFileIdentity: Equatable, Sendable {
+    public let device: UInt64
+    public let inode: UInt64
+
+    public init(device: UInt64, inode: UInt64) {
+        self.device = device
+        self.inode = inode
+    }
+
+    public static func current(atPath path: String) -> ExecutableFileIdentity? {
+        guard !path.isEmpty else { return nil }
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        return ExecutableFileIdentity(device: UInt64(bitPattern: Int64(info.st_dev)), inode: UInt64(info.st_ino))
+    }
+
+    public func hasChanged(atPath path: String) -> Bool {
+        Self.current(atPath: path) != self
+    }
+}

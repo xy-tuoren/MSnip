@@ -21,6 +21,7 @@ public final class EditorPasteMonitor {
     private var axAppElement: AXUIElement?
     private var eventTap: CFMachPort?
     private var eventTapSource: CFRunLoopSource?
+    private var tapRecovery = EventTapRecoveryPolicy()
     private var isTapActive = false
 
     public init() {}
@@ -142,6 +143,7 @@ public final class EditorPasteMonitor {
         }
         eventTap = tap
         eventTapSource = source
+        tapRecovery.reset()
         isTapActive = true
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
@@ -160,8 +162,24 @@ public final class EditorPasteMonitor {
         let monitor = Unmanaged<EditorPasteMonitor>.fromOpaque(userInfo).takeUnretainedValue()
 
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if monitor.isTapActive, let tap = monitor.eventTap {
+            guard monitor.isTapActive, let tap = monitor.eventTap else {
+                return Unmanaged.passUnretained(event)
+            }
+            let hasPermission = AXIsProcessTrusted() || CGPreflightListenEventAccess()
+            let decision = monitor.tapRecovery.decide(
+                isUserInputDisable: type == .tapDisabledByUserInput,
+                hasPermission: hasPermission,
+                now: ProcessInfo.processInfo.systemUptime
+            )
+            switch decision {
+            case .reenable:
                 CGEvent.tapEnable(tap: tap, enable: true)
+            case .disableAndFallback:
+                monitor.isTapActive = false
+                CGEvent.tapEnable(tap: tap, enable: false)
+                DispatchQueue.onMain { [weak monitor] in
+                    monitor?.stop()
+                }
             }
             return Unmanaged.passUnretained(event)
         }
