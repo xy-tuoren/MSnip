@@ -161,6 +161,7 @@ extension AppController {
             let oldGlow = self.config.pinGlowStrength
             let oldHistoryLimit = self.config.captureHistoryLimit
             let oldShowMenuBarIcon = self.config.showMenuBarIcon
+            let oldAutoUpdateMode = self.config.autoUpdateMode
             mutate(&self.config)
             self.annotationSettings.restore(self.config.annotations)
             let saved = self.config.save()
@@ -168,6 +169,9 @@ extension AppController {
             SmartClipboardProjectionManager.shared.isAdaptiveEnabled = self.config.terminalPasteAdaptEnabled
             SmartClipboardProjectionManager.shared.filenameTemplate = self.config.filenameTemplate
             ToastHUD.configuredDurationSeconds = self.config.toastDurationSeconds
+            if self.config.autoUpdateMode != oldAutoUpdateMode {
+                self.updateChecker.applyMode(self.config.autoUpdateMode)
+            }
             if oldShowMenuBarIcon && !self.config.showMenuBarIcon {
                 ToastHUD.show(message: L("菜单栏图标已隐藏"), subtitle: L("快捷键仍然有效；在启动台或访达中再次打开 MSnip 即可回到设置"), essential: true)
             }

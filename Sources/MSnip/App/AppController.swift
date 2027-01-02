@@ -109,6 +109,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         config.flushPendingSave()
         historyRing.flushPendingWrites()
         ClipboardAndSave.flushPendingQuickSaves()
+        updateChecker.handleAppWillTerminate()
         MSnipLog.info(.app, "Terminate")
         MSnipLog.flush()
     }
@@ -274,7 +275,26 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
     // MARK: - Setup
 
+    /// 满足无打扰后台静默替换重启的条件：无抓屏/录屏/延时会话、无桌面贴图、无展开菜单且无任何可见交互窗口或弹窗
+    var isIdleForSilentUpdate: Bool {
+        guard !hasActiveCapture,
+              !(hasDelayedCapture && delayedCapture.isRunning),
+              !isStatusMenuOpen,
+              pinManager.count == 0,
+              !LocalCertificateSigner.isBusy,
+              NSApp.modalWindow == nil,
+              !(hasShelfInitialized && shelfController.isVisible) else {
+            return false
+        }
+        return !NSApp.windows.contains { win in
+            win.isVisible && win.className != "NSStatusBarWindow" && win.frame.height > 8
+        }
+    }
+
     private func setupUpdateChecker() {
+        updateChecker.modeProvider = { [weak self] in self?.config.autoUpdateMode ?? .checkOnly }
+        updateChecker.isIdleForAutoRestart = { [weak self] in self?.isIdleForSilentUpdate ?? false }
+        updateChecker.canPresentNoticeNow = { [weak self] in self?.hasActiveCapture == false }
         updateChecker.onAvailabilityChanged = { [weak self] in
             guard let self else { return }
             self.syncUpdateMenuItem()

@@ -228,14 +228,20 @@ extension AppController {
     }
 
     func syncUpdateMenuItem() {
-        guard let item = updateMenuItem, let sep = updateSepItem else { return }
-        guard let update = updateChecker.available else {
+        Self.syncUpdateMenuItem(item: updateMenuItem, sep: updateSepItem, checker: updateChecker)
+    }
+
+    static func syncUpdateMenuItem(item: NSMenuItem?, sep: NSMenuItem?, checker: UpdateChecker) {
+        guard let item, let sep else { return }
+        guard let update = checker.available else {
             item.isHidden = true
             sep.isHidden = true
             return
         }
         var tip: String
-        if updateChecker.canInstallInPlace(for: update) {
+        if checker.hasStagedUpdate {
+            tip = L("新版本已在后台下载校验就绪，点击立即替换并重启到 %@", update.version.description)
+        } else if checker.canInstallInPlace(for: update) {
             tip = L("自动下载校验并重启更新到 %@", update.version.description)
         } else {
             tip = L("打开发布页下载新版本")
@@ -243,7 +249,9 @@ extension AppController {
         if let notes = update.releaseNotes, !notes.isEmpty {
             tip += "\n\n\(notes)"
         }
-        item.title = L("更新到 %@…", update.version.description)
+        item.title = checker.hasStagedUpdate
+            ? L("重启以更新到 %@…", update.version.description)
+            : L("更新到 %@…", update.version.description)
         item.toolTip = tip
         item.isHidden = false
         sep.isHidden = false
@@ -295,6 +303,9 @@ extension AppController {
         if needsMenuRebuild {
             needsMenuRebuild = false
             rebuildMenu()
+        }
+        if wasOpen {
+            updateChecker.handleIdleStateChanged()
         }
     }
 

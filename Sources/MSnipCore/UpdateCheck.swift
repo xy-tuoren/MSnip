@@ -112,6 +112,46 @@ public struct CodeSignatureInfo: Sendable {
     }
 }
 
+/// 自动更新策略（1 字节枚举：关闭后台联网 / 后台按日静默检查并提醒 / 后台静默预下载并在空闲或退出时自动升级）
+public enum AutoUpdateMode: UInt8, Equatable, Sendable {
+    case off = 0
+    case checkOnly = 1
+    case autoInstall = 2
+
+    public static let all: [AutoUpdateMode] = [.off, .checkOnly, .autoInstall]
+
+    public init(configKey: String) {
+        switch configKey {
+        case "off":         self = .off
+        case "autoInstall": self = .autoInstall
+        default:            self = .checkOnly
+        }
+    }
+
+    public var configKey: String {
+        switch self {
+        case .off:         return "off"
+        case .checkOnly:   return "checkOnly"
+        case .autoInstall: return "autoInstall"
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .off:         return L("关闭")
+        case .checkOnly:   return L("自动检查")
+        case .autoInstall: return L("自动更新")
+        }
+    }
+}
+
+/// 后台静默预下载校验就绪后的应用动作决策
+public enum StagedUpdateApplyAction: UInt8, Equatable, Sendable {
+    case ignore
+    case applyAndSilentRestart
+    case notifyAndDefer
+}
+
 /// 钥匙串中的一条有效代码签名身份（来自 `security find-identity -v -p codesigning`）
 public struct SigningIdentity: Sendable {
     public let sha1: String
@@ -140,6 +180,12 @@ public enum UpdateCheck {
     public static let repositoryPage = URL(string: "https://github.com/xy-tuoren/MSnip")!
     public static let releasesPage = URL(string: "https://github.com/xy-tuoren/MSnip/releases/latest")!
     public static let checkInterval: TimeInterval = 24 * 3600
+    /// 启动后延迟执行首次到期自动检查的等待秒数（避开开机自启时尚未就绪的网络）
+    public static let launchCheckDelay: TimeInterval = 60
+    /// 后台静默预下载完成且检测到空闲后，等待短暂静默期再替换重启，避免用户刚关窗立即按键截图时被打断
+    public static let idleAutoApplyQuietPeriod: TimeInterval = 3
+    /// 后台预下载私有临时目录前缀（启动与退出时用于回收残留目录）
+    public static var autoUpdateTempPrefix: String { "msnip-autoupd-" }
     /// 展开状态栏菜单时静默复核最新版本的冷却间隔（复用 ETag，无更新返回 304 不占限额）
     public static let menuRefreshInterval: TimeInterval = 10 * 60
     /// 点击「更新」真正开始下载前的缓存新鲜期：超过此时长先核对一次 `releases/latest`，避免连续发版后误装旧版本
@@ -612,5 +658,54 @@ public enum UpdateCheck {
     public static func isNewer(_ release: ReleaseInfo, than current: String?) -> Bool {
         guard let current, let installed = AppVersion(current) else { return false }
         return release.version > installed
+    }
+
+    /// 是否允许非用户主动触发的静默检查（含启动到期检查、后台每日调度、打开设置面板与展开菜单栏）
+    public static func shouldAllowSilentCheck(mode: AutoUpdateMode) -> Bool {
+        mode != .off
+    }
+
+    /// 是否需要启用启动延迟检查与每日 `NSBackgroundActivityScheduler`
+    public static func shouldScheduleBackgroundChecks(mode: AutoUpdateMode) -> Bool {
+        mode != .off
+    }
+
+    /// 后台静默检查发现新版本时，是否应弹出单次版本更新提醒（每个新版本仅提醒一次；手动检查由调用方即时反馈）
+    public static func shouldShowAutoCheckNotice(
+        mode: AutoUpdateMode,
+        userInitiated: Bool,
+        canInstallAutomatically: Bool,
+        version: AppVersion,
+        lastNotifiedVersion: String?
+    ) -> Bool {
+        guard !userInitiated else { return false }
+        let shouldNotifyInMode = (mode == .checkOnly) || (mode == .autoInstall && !canInstallAutomatically)
+        guard shouldNotifyInMode else { return false }
+        return lastNotifiedVersion != version.description
+    }
+
+    /// 预下载包已通过完整性与签名校验后，根据当前模式、空闲态与是否保留系统 TCC 权限决定立即静默重启或延后提示
+    public static func decideStagedUpdateAction(
+        mode: AutoUpdateMode,
+        isIdle: Bool,
+        preservesPermissions: Bool
+    ) -> StagedUpdateApplyAction {
+        guard mode == .autoInstall else { return .ignore }
+        return (isIdle && preservesPermissions) ? .applyAndSilentRestart : .notifyAndDefer
+    }
+
+    /// 应用退出（`applicationWillTerminate`）时是否应静默原子替换已暂存的新版本包（不重新拉起进程）
+    public static func shouldApplyStagedOnTermination(
+        mode: AutoUpdateMode,
+        stagedVersion: AppVersion?,
+        availableVersion: AppVersion?,
+        currentVersion: String?
+    ) -> Bool {
+        guard mode == .autoInstall,
+              let staged = stagedVersion,
+              let currentVersion, let installed = AppVersion(currentVersion),
+              staged > installed else { return false }
+        if let available = availableVersion, staged != available { return false }
+        return true
     }
 }

@@ -1,34 +1,66 @@
 import AppKit
-import CryptoKit
 import Foundation
 import MSnipCore
 
-/// 检查更新与应用内一键更新：
-/// - 仅在打开设置面板、点击设置窗左上角版本号，或展开状态栏菜单且距上次检查超过 10 分钟时查询最新正式版（优先官网边缘缓存镜像，失败自动回退 GitHub 官方 API），平时常驻待机不联网；
-/// - 点击更新前若缓存已超出 30 秒，会先轻量核对一次最新版本，确保连续发版后直接下载并安装最新版本；
-/// - 安装路径可写时（含声明了 `auto_updates true` 的 Homebrew 安装），直接在应用内优先走官网边缘镜像下载当前芯片安装包（支持断点续传与 GitHub 回退），完成 SHA-256 / 签名 / 架构校验与本机证书自动续签后原子替换并重启。
+/// 检查更新、后台按日静默探测与应用内自动升级协调器：
+/// - `关闭`：后台不定时联网，打开设置或展开菜单也不自动探测，仅在用户主动点击设置窗左上角版本号时查询；
+/// - `自动检查`（默认）：启动延迟 60 秒及每 24 小时由系统 `NSBackgroundActivityScheduler` 静默检查（优先官网边缘镜像并复用 `ETag`），发现新版点亮菜单/设置顶栏并对每个版本最多提示一次；
+/// - `自动更新`：安装路径可写时在后台静默下载、完成 SHA-256 / 架构 / 签名校验与本机固定证书续签并暂存；完全空闲且不重置系统权限时自动替换并静默重启，否则提示一键重启并在退出应用时自动完成替换。
 @MainActor
 final class UpdateChecker {
-    enum Outcome {
-        case upToDate
-        case available(ReleaseInfo)
-        case failed
-    }
+    enum Outcome { case upToDate, available(ReleaseInfo), failed }
 
-    /// 已知可用的新版本（启动时从上次检查结果恢复）；变化时回调 onAvailabilityChanged 同步菜单与设置窗顶栏
     private(set) var available: ReleaseInfo?
     private(set) var isInstalling = false
+    var modeProvider: () -> AutoUpdateMode = { .checkOnly }
+    var isIdleForAutoRestart: () -> Bool = { false }
+    var canPresentNoticeNow: () -> Bool = { true }
     var onAvailabilityChanged: (() -> Void)?
 
-    let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-    private let defaults = UserDefaults.standard
+    var hasStagedUpdate: Bool {
+        guard let bundle = stagedBundle, let release = available else { return false }
+        return bundle.version == release.version
+    }
+
+    let currentVersion: String?
+    private let defaults: UserDefaults
+    private let tempDirectory: URL
+    private let targetAppURLProvider: () -> URL
+    private var scheduler: NSBackgroundActivityScheduler?
+    private var launchCheckWork: DispatchWorkItem?
+    private var idleApplyWork: DispatchWorkItem?
+    private var pendingIdleRecheckWork: DispatchWorkItem?
     private var isChecking = false
     private var isResolvingBeforeInstall = false
     private var lastAttemptAt: Date?
+    private var lastPreDownloadFailureAt: Date?
     private var downloadSessionToken: UInt64 = 0
     private var isDownloadingPhase = false
     private var lastProgressFraction: Double = 0.02
+    private var lastStatusSubtitle: String = ""
     private var pendingCompletions: [(Outcome) -> Void] = []
+
+    private var stagedBundle: StagedUpdateBundle?
+    private var preDownloadVersion: AppVersion?
+    private var preDownloadCancelToken: UpdateDownloadCancelToken?
+    private var promotedPreDownloadToForeground = false
+
+    #if DEBUG
+    var debugProbeHandler: ((Bool) -> (Outcome, ReleaseInfo?))?
+    var debugRelaunchHandler: (([String]) -> Void)?
+    var debugIdleQuietPeriod: TimeInterval?
+    var debugIdleRecheckInterval: TimeInterval?
+    #endif
+
+    init(
+        currentVersion: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+        defaults: UserDefaults = .standard,
+        tempDirectory: URL = FileManager.default.temporaryDirectory,
+        targetAppURLProvider: @escaping () -> URL = { Bundle.main.bundleURL }
+    ) {
+        self.currentVersion = currentVersion; self.defaults = defaults
+        self.tempDirectory = tempDirectory; self.targetAppURLProvider = targetAppURLProvider
+    }
 
     private enum Key {
         static var latestVersion: String { "MSnipUpdateLatestVersion" }
@@ -42,6 +74,8 @@ final class UpdateChecker {
         static var lastCheckedAt: String { "MSnipUpdateLastCheckedAt" }
         static var etag: String { "MSnipUpdateETag" }
         static var etagEndpoint: String { "MSnipUpdateETagEndpoint" }
+        static var notifiedVersion: String { "MSnipUpdateNotifiedVersion" }
+        static var readyNotifiedVersion: String { "MSnipUpdateReadyNotifiedVersion" }
     }
 
     private var lastCheckedDate: Date? {
@@ -51,18 +85,92 @@ final class UpdateChecker {
 
     func start() {
         guard currentVersion != nil else { return }
+        UpdateInstaller.cleanupStaleAutoUpdateDirs(in: tempDirectory)
         restoreLastResult()
+        applyMode(modeProvider(), isInitialLaunch: true)
     }
 
-    /// 打开设置面板时静默检查一次；无弹窗打扰，发现新版本后直接点亮设置窗左上角版本胶囊与菜单入口
-    func checkSilently() {
-        guard currentVersion != nil, !isInstalling else { return }
+    func applyMode(_ mode: AutoUpdateMode, isInitialLaunch: Bool = false) {
+        guard currentVersion != nil else { return }
+        if mode == .autoInstall { lastPreDownloadFailureAt = nil }
+        if UpdateCheck.shouldScheduleBackgroundChecks(mode: mode) {
+            ensureBackgroundScheduler()
+            if isInitialLaunch {
+                scheduleLaunchDueCheck()
+            } else {
+                launchCheckWork?.cancel(); launchCheckWork = nil
+                if UpdateCheck.isDue(lastCheck: lastCheckedDate, now: Date(), interval: UpdateCheck.checkInterval) {
+                    check(userInitiated: false)
+                } else {
+                    coordinatePostCheckActions(userInitiated: false)
+                }
+            }
+        } else {
+            launchCheckWork?.cancel(); launchCheckWork = nil
+            cancelIdleTimers()
+            scheduler?.invalidate(); scheduler = nil
+        }
+
+        if mode != .autoInstall {
+            cancelIdleTimers()
+            if !promotedPreDownloadToForeground { cancelSilentPreDownload() }
+            discardStagedBundle()
+        } else if isInitialLaunch, available != nil {
+            DispatchQueue.mainAfter(8.0) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.modeProvider() == .autoInstall else { return }
+                    self.coordinatePostCheckActions(userInitiated: false)
+                }
+            }
+        }
+    }
+
+    private func ensureBackgroundScheduler() {
+        guard scheduler == nil else { return }
+        let s = NSBackgroundActivityScheduler(identifier: "top.xy.msnip.update-check")
+        s.repeats = true
+        s.interval = UpdateCheck.checkInterval
+        s.tolerance = 2 * 3600
+        s.qualityOfService = .utility
+        s.schedule { [weak self] completion in
+            completion(.finished)
+            DispatchQueue.onMain { [weak self] in self?.checkIfDue() }
+        }
+        scheduler = s
+    }
+
+    private func scheduleLaunchDueCheck() {
+        launchCheckWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.launchCheckWork = nil
+                self.checkIfDue()
+            }
+        }
+        launchCheckWork = work
+        DispatchQueue.mainAfter(UpdateCheck.launchCheckDelay, execute: work)
+    }
+
+    func checkIfDue() {
+        guard currentVersion != nil, !isInstalling,
+              UpdateCheck.shouldAllowSilentCheck(mode: modeProvider()) else { return }
+        guard UpdateCheck.isDue(lastCheck: lastCheckedDate, now: Date(), interval: UpdateCheck.checkInterval) else {
+            coordinatePostCheckActions(userInitiated: false)
+            return
+        }
         check(userInitiated: false)
     }
 
-    /// 展开状态栏菜单时按冷却间隔静默刷新（复用 ETag，无更新返回 304 不占限额；离线时 60 秒内不重试）
+    func checkSilently() {
+        guard currentVersion != nil, !isInstalling,
+              UpdateCheck.shouldAllowSilentCheck(mode: modeProvider()) else { return }
+        check(userInitiated: false)
+    }
+
     func checkSilentlyFromMenu() {
-        guard currentVersion != nil, !isInstalling else { return }
+        guard currentVersion != nil, !isInstalling,
+              UpdateCheck.shouldAllowSilentCheck(mode: modeProvider()) else { return }
         let now = Date()
         if let lastAttemptAt {
             let sinceAttempt = now.timeIntervalSince(lastAttemptAt)
@@ -72,9 +180,48 @@ final class UpdateChecker {
         check(userInitiated: false)
     }
 
+    func handleIdleStateChanged() {
+        guard currentVersion != nil, !isInstalling else { return }
+        if canPresentNoticeNow() {
+            coordinatePostCheckActions(userInitiated: false)
+        }
+        evaluateStagedBundleIfNeeded()
+    }
+
+    func handleAppWillTerminate() {
+        defer { UpdateInstaller.cleanupStaleAutoUpdateDirs(in: tempDirectory) }
+        launchCheckWork?.cancel(); launchCheckWork = nil
+        cancelIdleTimers()
+        scheduler?.invalidate(); scheduler = nil
+        cancelSilentPreDownload(waitUpTo: 0.25)
+
+        guard let bundle = stagedBundle else { return }
+        stagedBundle = nil
+        guard !isInstalling,
+              UpdateCheck.shouldApplyStagedOnTermination(
+                  mode: modeProvider(),
+                  stagedVersion: bundle.version,
+                  availableVersion: available?.version,
+                  currentVersion: currentVersion
+              ) else {
+            bundle.cleanup()
+            return
+        }
+        isInstalling = true
+        do {
+            try UpdateInstaller.applyStaged(bundle, targetAppURL: targetAppURLProvider())
+            MSnipLog.info(.app, "Auto-update applied on quit: \(bundle.version)")
+            clearCachedRelease()
+        } catch {
+            let tag = (error as? UpdateInstallError)?.logTag ?? "replace"
+            MSnipLog.warning(.app, "Auto-update on quit failed: \(tag)")
+        }
+        isInstalling = false
+    }
+
     func canInstallInPlace(for release: ReleaseInfo) -> Bool {
         guard currentVersion != nil, release.asset != nil else { return false }
-        let appURL = Bundle.main.bundleURL
+        let appURL = targetAppURLProvider()
         guard UpdateCheck.isSelfReplaceable(bundlePath: appURL.path) else { return false }
         let fm = FileManager.default
         return fm.isWritableFile(atPath: appURL.path)
@@ -84,100 +231,57 @@ final class UpdateChecker {
     func check(userInitiated: Bool, completion: ((Outcome) -> Void)? = nil) {
         if let completion { pendingCompletions.append(completion) }
         guard !isChecking else { return }
-        guard let currentVersion else { finish(.failed); return }
+        guard let currentVersion else { finish(.failed, userInitiated: userInitiated); return }
         isChecking = true
         lastAttemptAt = Date()
+        #if DEBUG
+        if let debugProbeHandler {
+            let (out, rel) = debugProbeHandler(userInitiated)
+            finish(out, userInitiated: userInitiated, parsedRelease: rel)
+            return
+        }
+        #endif
 
         let cached = cachedRelease()
         let canReuseETag = cached?.asset != nil && defaults.bool(forKey: Key.latestNotesChecked)
         let savedETag = canReuseETag ? defaults.string(forKey: Key.etag) : nil
         let savedETagEndpoint = canReuseETag ? defaults.string(forKey: Key.etagEndpoint) : nil
         let session = URLSession(configuration: .ephemeral)
-        Self.probeEndpoints(
-            index: 0,
-            currentVersion: currentVersion,
-            cached: cached,
-            savedETag: savedETag,
-            savedETagEndpoint: savedETagEndpoint,
-            session: session
+        UpdateInstaller.probeReleaseEndpoints(
+            index: 0, currentVersion: currentVersion, cached: cached,
+            savedETag: savedETag, savedETagEndpoint: savedETagEndpoint, session: session
         ) { [weak self] outcome, parsedRelease, newETag, newETagEndpoint, clearCache in
             session.finishTasksAndInvalidate()
             DispatchQueue.onMain { [weak self] in
-                self?.finish(outcome, parsedRelease: parsedRelease, newETag: newETag, newETagEndpoint: newETagEndpoint, clearCache: clearCache)
+                self?.finish(outcome, userInitiated: userInitiated, parsedRelease: parsedRelease,
+                             newETag: newETag, newETagEndpoint: newETagEndpoint, clearCache: clearCache)
             }
         }
     }
 
-    private nonisolated static func probeEndpoints(
-        index: Int,
-        currentVersion: String,
-        cached: ReleaseInfo?,
-        savedETag: String?,
-        savedETagEndpoint: String?,
-        session: URLSession,
-        done: @escaping @Sendable (Outcome, ReleaseInfo?, String?, String?, Bool) -> Void
-    ) {
-        let endpoints = UpdateCheck.releaseAPIEndpoints
-        guard index < endpoints.count else {
-            done(.failed, nil, nil, nil, false)
-            return
-        }
-        let endpoint = endpoints[index]
-        var request = URLRequest(
-            url: endpoint,
-            cachePolicy: .reloadIgnoringLocalCacheData,
-            timeoutInterval: (endpoint == UpdateCheck.mirrorLatestReleaseAPI) ? 10 : 15
-        )
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("MSnip/\(currentVersion)", forHTTPHeaderField: "User-Agent")
-        let matchesETag = savedETagEndpoint == endpoint.absoluteString
-            || (savedETagEndpoint == nil && endpoint == UpdateCheck.latestReleaseAPI)
-        if let savedETag, !savedETag.isEmpty, matchesETag {
-            request.setValue(savedETag, forHTTPHeaderField: "If-None-Match")
-        }
-        let host = endpoint.host ?? "-"
-        session.dataTask(with: request) { data, response, error in
-            if let error {
-                MSnipLog.warning(.app, "Update check (\(host)) failed: URLError \((error as? URLError)?.code.rawValue ?? -1)")
-                probeEndpoints(index: index + 1, currentVersion: currentVersion, cached: cached, savedETag: savedETag, savedETagEndpoint: savedETagEndpoint, session: session, done: done)
-                return
-            }
-            let http = response as? HTTPURLResponse
-            let status = http?.statusCode ?? 0
-            if status == 304, let cached {
-                done(UpdateCheck.isNewer(cached, than: currentVersion) ? .available(cached) : .upToDate, nil, nil, nil, false)
-            } else if status == 200, let data, let release = UpdateCheck.parseLatestRelease(data) {
-                MSnipLog.info(.app, "Update check (\(host)): latest=\(release.version) installed=\(currentVersion)")
-                done(
-                    UpdateCheck.isNewer(release, than: currentVersion) ? .available(release) : .upToDate,
-                    release,
-                    http?.value(forHTTPHeaderField: "ETag"),
-                    endpoint.absoluteString,
-                    false
-                )
-            } else if status == 404, endpoint == UpdateCheck.latestReleaseAPI {
-                done(.upToDate, nil, nil, nil, true)
-            } else {
-                MSnipLog.warning(.app, "Update check (\(host)) failed: HTTP \(status)")
-                probeEndpoints(index: index + 1, currentVersion: currentVersion, cached: cached, savedETag: savedETag, savedETagEndpoint: savedETagEndpoint, session: session, done: done)
-            }
-        }.resume()
-    }
-
-    /// 统一更新入口：点击更新前若缓存超过新鲜期先核对一次最新版本防止安装过时包；路径可写时原地原子替换，受限路径回退发布页
     func performUpdate() {
+        cancelIdleTimers()
         if isInstalling {
             if !ToastHUD.isShowingProgress, let release = available {
-                showInstallProgress(
-                    downloading: isDownloadingPhase,
-                    version: release.version.description,
-                    subtitle: isDownloadingPhase ? L("正在下载更新，请稍候…") : L("完成后将自动校验并重启"),
-                    fraction: isDownloadingPhase ? lastProgressFraction : 1.0
-                )
+                let sub = isDownloadingPhase
+                    ? (lastStatusSubtitle.isEmpty ? L("正在下载更新，请稍候…") : lastStatusSubtitle)
+                    : L("完成后将自动校验并重启")
+                showInstallProgress(downloading: isDownloadingPhase, version: release.version.description,
+                                    subtitle: sub, fraction: isDownloadingPhase ? lastProgressFraction : 1.0)
             }
             return
         }
         guard !isResolvingBeforeInstall else { return }
+
+        if let release = available, let bundle = stagedBundle, bundle.version == release.version {
+            applyStagedAndRelaunch(bundle: bundle, release: release, silentBackgroundRestart: false)
+            return
+        }
+        if let release = available, preDownloadVersion == release.version {
+            promotePreDownloadToForeground(for: release)
+            return
+        }
+
         let fallback = available
         let isFresh = !UpdateCheck.isDue(lastCheck: lastCheckedDate, now: Date(), interval: UpdateCheck.preInstallFreshnessWindow)
         if isFresh, let fallback {
@@ -191,60 +295,112 @@ final class UpdateChecker {
             self.isResolvingBeforeInstall = false
             switch outcome {
             case .available(let latest):
-                self.executeUpdate(for: latest)
+                if let bundle = self.stagedBundle, bundle.version == latest.version {
+                    self.applyStagedAndRelaunch(bundle: bundle, release: latest, silentBackgroundRestart: false)
+                } else if self.preDownloadVersion == latest.version {
+                    self.promotePreDownloadToForeground(for: latest)
+                } else {
+                    self.executeUpdate(for: latest)
+                }
             case .upToDate:
                 ToastHUD.show(message: L("✓ 已是最新版本（%@）", self.currentVersion ?? "-"), essential: true)
             case .failed:
-                if let fallback {
-                    self.executeUpdate(for: fallback)
-                } else {
-                    ToastHUD.show(message: L("检查更新失败，请检查网络后重试"), essential: true)
-                }
+                if let fallback { self.executeUpdate(for: fallback) }
+                else { ToastHUD.show(message: L("检查更新失败，请检查网络后重试"), essential: true) }
             }
         }
     }
 
     private func executeUpdate(for release: ReleaseInfo) {
-        guard let asset = release.asset else {
-            openReleasePage(for: release)
-            return
-        }
+        guard let asset = release.asset else { openReleasePage(for: release); return }
         guard canInstallInPlace(for: release) else {
             ToastHUD.show(message: L("当前安装位置无法自动覆盖，已打开发布页"), essential: true)
             openReleasePage(for: release)
             return
         }
-        installInPlace(release: release, asset: asset)
+        cancelSilentPreDownload()
+        discardStagedBundle()
+        startDownloadSession(release: release, asset: asset, foreground: true)
     }
 
-    /// 打开发布页
     func openReleasePage(for release: ReleaseInfo? = nil) {
         let isFresh = !UpdateCheck.isDue(lastCheck: lastCheckedDate, now: Date(), interval: UpdateCheck.menuRefreshInterval)
         let targetURL = release?.pageURL ?? (isFresh ? available?.pageURL : nil) ?? UpdateCheck.releasesPage
         NSWorkspace.shared.open(targetURL)
     }
 
-    // MARK: - In-App Download, Verify & Atomic Replace
+    // MARK: - Download, Pre-Stage, Foreground Promotion & Safe Apply
 
-    @inline(never)
-    private func showInstallProgress(downloading: Bool, version: String, subtitle: String, fraction: Double) {
-        ToastHUD.showProgress(
-            message: downloading ? L("正在下载 MSnip %@…", version) : L("正在校验并安装 MSnip %@…", version),
-            subtitle: subtitle,
-            progress: fraction
-        )
+    private func coordinatePostCheckActions(userInitiated: Bool) {
+        guard !isInstalling, let release = available else { return }
+        let mode = modeProvider()
+        let canAutoReplace = canInstallInPlace(for: release)
+
+        if UpdateCheck.shouldShowAutoCheckNotice(
+            mode: mode,
+            userInitiated: userInitiated,
+            canInstallAutomatically: canAutoReplace,
+            version: release.version,
+            lastNotifiedVersion: defaults.string(forKey: Key.notifiedVersion)
+        ) {
+            if canPresentNoticeNow() {
+                defaults.set(release.version.description, forKey: Key.notifiedVersion)
+                let installed = currentVersion ?? "-"
+                let actionTitle = canAutoReplace ? L("立即更新 ›") : L("查看更新 ›")
+                ToastHUD.show(
+                    message: L("MSnip %@ 已发布", release.version.description),
+                    subtitle: L("当前版本 %@", installed),
+                    actionTitle: actionTitle,
+                    essential: true
+                ) { [weak self] in self?.performUpdate() }
+            } else {
+                schedulePendingIdleRecheckIfNeeded()
+            }
+            return
+        }
+
+        guard mode == .autoInstall, canAutoReplace, let asset = release.asset else { return }
+        if let staged = stagedBundle, staged.version == release.version, staged.sha256 == asset.sha256 {
+            evaluateStagedBundleIfNeeded()
+            return
+        }
+        guard preDownloadVersion == nil else { return }
+        if !userInitiated, let failAt = lastPreDownloadFailureAt,
+           !UpdateCheck.isDue(lastCheck: failAt, now: Date(), interval: UpdateCheck.menuRefreshInterval) {
+            return
+        }
+        startDownloadSession(release: release, asset: asset, foreground: false)
     }
 
-    private func installInPlace(release: ReleaseInfo, asset: ReleaseAsset) {
-        isInstalling = true
+    private func startDownloadSession(release: ReleaseInfo, asset: ReleaseAsset, foreground: Bool) {
+        let cancelToken: UpdateDownloadCancelToken?
+        if foreground {
+            isInstalling = true
+            promotedPreDownloadToForeground = true
+            preDownloadVersion = nil
+            preDownloadCancelToken = nil
+            cancelToken = nil
+        } else {
+            discardStagedBundle()
+            let tok = UpdateDownloadCancelToken()
+            preDownloadVersion = release.version
+            preDownloadCancelToken = tok
+            promotedPreDownloadToForeground = false
+            cancelToken = tok
+        }
+
         isDownloadingPhase = true
+        lastProgressFraction = 0.02
+        lastStatusSubtitle = L("正在连接下载服务器…")
         downloadSessionToken &+= 1
         let sessionToken = downloadSessionToken
-        lastProgressFraction = 0.02
         let versionLabel = release.version.description
-        showInstallProgress(downloading: true, version: versionLabel, subtitle: L("正在连接下载服务器…"), fraction: 0.02)
+        if foreground {
+            showInstallProgress(downloading: true, version: versionLabel, subtitle: lastStatusSubtitle, fraction: 0.02)
+        }
 
-        let targetAppURL = Bundle.main.bundleURL
+        let targetAppURL = targetAppURLProvider()
+        let tempDir = tempDirectory
         let userAgent = "MSnip/\(currentVersion ?? "0")"
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 30
@@ -255,262 +411,287 @@ final class UpdateChecker {
             DispatchQueue.onMain { [weak self] in
                 guard let self, self.downloadSessionToken == sessionToken, self.isDownloadingPhase else { return }
                 if let resetFraction { self.lastProgressFraction = resetFraction }
-                self.showInstallProgress(downloading: true, version: versionLabel, subtitle: subtitle, fraction: self.lastProgressFraction)
+                self.lastStatusSubtitle = subtitle
+                if self.promotedPreDownloadToForeground {
+                    self.showInstallProgress(downloading: true, version: versionLabel, subtitle: subtitle, fraction: self.lastProgressFraction)
+                }
             }
         }
         let reportProgress: @Sendable (Int64, Int64) -> Void = { [weak self] written, expected in
             DispatchQueue.onMain { [weak self] in
                 guard let self, self.downloadSessionToken == sessionToken, self.isDownloadingPhase else { return }
-                let total = expected > 0 ? expected : asset.size
-                let frac: Double
-                let sub: String
-                if total > 0 {
-                    let ratio = min(1.0, max(0.0, Double(written) / Double(total)))
-                    frac = min(0.99, max(0.03, ratio))
-                    sub = "\(min(99, Int((ratio * 100.0).rounded())))% · \(Self.formatMB(written)) / \(Self.formatMB(total)) MB"
-                } else {
-                    frac = min(0.95, 0.1 + Double(written) / 4_000_000.0)
-                    sub = L("已下载 %@ MB", Self.formatMB(written))
-                }
+                let (frac, sub) = UpdateInstaller.progressDisplay(written: written, expected: expected, fallbackSize: asset.size)
                 self.lastProgressFraction = frac
-                self.showInstallProgress(downloading: true, version: versionLabel, subtitle: sub, fraction: frac)
+                self.lastStatusSubtitle = sub
+                if self.promotedPreDownloadToForeground {
+                    self.showInstallProgress(downloading: true, version: versionLabel, subtitle: sub, fraction: frac)
+                }
             }
         }
-        let reportInstalling: @Sendable () -> Void = { [weak self] in
+        let reportVerifying: @Sendable () -> Void = { [weak self] in
             DispatchQueue.onMain { [weak self] in
                 guard let self, self.downloadSessionToken == sessionToken else { return }
                 self.isDownloadingPhase = false
                 self.lastProgressFraction = 1.0
-                self.showInstallProgress(downloading: false, version: versionLabel, subtitle: L("完成后将自动校验并重启"), fraction: 1.0)
+                self.lastStatusSubtitle = L("完成后将自动校验并重启")
+                if self.promotedPreDownloadToForeground {
+                    self.showInstallProgress(downloading: false, version: versionLabel, subtitle: self.lastStatusSubtitle, fraction: 1.0)
+                }
             }
         }
 
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result: Result<Void, Error> = Self.downloadVerifyAndReplace(
-                release: release,
-                asset: asset,
-                userAgent: userAgent,
-                configuration: cfg,
-                targetAppURL: targetAppURL,
-                onStatus: reportStatus,
-                onProgress: reportProgress,
-                onStartInstall: reportInstalling
-            )
+        let qos: DispatchQoS.QoSClass = foreground ? .userInitiated : .utility
+        let tag = foreground ? "upd" : "autoupd"
+        cancelToken?.enterWorker()
+        DispatchQueue.global(qos: qos).async { [weak self] in
+            let stagedBundle: StagedUpdateBundle?
+            let stagedError: Error?
+            do {
+                defer { cancelToken?.leaveWorker() }
+                stagedBundle = try UpdateInstaller.downloadVerifyAndStage(
+                    release: release, asset: asset, userAgent: userAgent, configuration: cfg,
+                    targetAppURL: targetAppURL, tempTag: tag, tempDirectory: tempDir, cancelToken: cancelToken,
+                    onStatus: reportStatus, onProgress: reportProgress, onStartVerify: reportVerifying
+                )
+                stagedError = nil
+            } catch {
+                stagedBundle = nil
+                stagedError = error
+            }
             DispatchQueue.onMain { [weak self] in
-                guard let self else { return }
+                guard let self, self.downloadSessionToken == sessionToken else {
+                    stagedBundle?.cleanup()
+                    return
+                }
+                let runAsForeground = foreground || self.promotedPreDownloadToForeground
+                self.preDownloadVersion = nil
+                self.preDownloadCancelToken = nil
+                self.promotedPreDownloadToForeground = false
                 self.isDownloadingPhase = false
-                self.isInstalling = false
                 self.lastProgressFraction = 0.02
-                switch result {
-                case .success:
-                    MSnipLog.info(.app, "In-app update installed: \(release.version)")
-                    self.clearCachedRelease()
-                    self.setAvailable(nil)
-                    ToastHUD.show(message: L("✓ 更新已就绪，正在重启 MSnip…"), essential: true)
-                    DispatchQueue.mainAfter(0.25) { MSnipRelauncher.relaunch() }
-                case .failure(let error):
-                    let reason = (error as? UpdateInstallError)?.userMessage ?? L("下载超时或网络中断")
-                    let tag = (error as? UpdateInstallError)?.logTag ?? "net-\((error as? URLError)?.code.rawValue ?? -1)"
-                    MSnipLog.warning(.app, "In-app update failed: \(tag)")
-                    ToastHUD.show(message: L("自动更新失败：%@", reason), actionTitle: L("打开发布页 ›"), essential: true) { [weak self] in
-                        self?.openReleasePage()
+                self.lastStatusSubtitle = ""
+
+                if let bundle = stagedBundle {
+                    self.lastPreDownloadFailureAt = nil
+                    if runAsForeground {
+                        self.isInstalling = false
+                        self.applyStagedAndRelaunch(bundle: bundle, release: release, silentBackgroundRestart: false)
+                        return
+                    }
+                    guard self.modeProvider() == .autoInstall,
+                          let currentAvail = self.available,
+                          currentAvail.version == bundle.version,
+                          UpdateCheck.isNewer(currentAvail, than: self.currentVersion) else {
+                        bundle.cleanup()
+                        return
+                    }
+                    MSnipLog.info(.app, "Auto-update staged: \(bundle.version) (preservesTCC=\(bundle.preservesPermissions))")
+                    self.stagedBundle = bundle
+                    self.onAvailabilityChanged?()
+                    self.evaluateStagedBundleIfNeeded()
+                } else {
+                    let error = stagedError ?? UpdateInstallError.downloadFailed
+                    if runAsForeground {
+                        self.isInstalling = false
+                        self.presentInstallFailure(error)
+                    } else if (error as? UpdateInstallError) != .cancelled {
+                        self.lastPreDownloadFailureAt = Date()
+                        let errTag = (error as? UpdateInstallError)?.logTag ?? "net-\((error as? URLError)?.code.rawValue ?? -1)"
+                        MSnipLog.warning(.app, "Silent auto-update staging failed: \(errTag)")
                     }
                 }
             }
         }
     }
 
-    private nonisolated static func downloadVerifyAndReplace(
-        release: ReleaseInfo,
-        asset: ReleaseAsset,
-        userAgent: String,
-        configuration: URLSessionConfiguration,
-        targetAppURL: URL,
-        onStatus: @escaping @Sendable (String, Double?) -> Void,
-        onProgress: @escaping @Sendable (Int64, Int64) -> Void,
-        onStartInstall: @escaping @Sendable () -> Void
-    ) -> Result<Void, Error> {
-        guard let stageDir = LocalCertificateSigner.makePrivateTempDir("upd") else {
-            return .failure(UpdateInstallError.replaceFailed)
-        }
-        defer { try? FileManager.default.removeItem(at: stageDir) }
-        let zipURL = stageDir.appendingPathComponent("update.zip")
-        let candidates = UpdateCheck.downloadCandidates(for: asset)
-        var lastError: Error = UpdateInstallError.downloadFailed
-        var downloaded = false
+    private func promotePreDownloadToForeground(for release: ReleaseInfo) {
+        promotedPreDownloadToForeground = true
+        isInstalling = true
+        let sub = isDownloadingPhase
+            ? (lastStatusSubtitle.isEmpty ? L("正在下载更新，请稍候…") : lastStatusSubtitle)
+            : L("完成后将自动校验并重启")
+        showInstallProgress(downloading: isDownloadingPhase, version: release.version.description,
+                            subtitle: sub, fraction: isDownloadingPhase ? lastProgressFraction : 1.0)
+    }
 
-        for (idx, candidateURL) in candidates.enumerated() {
-            let hasNext = idx + 1 < candidates.count
-            if idx > 0 { onStatus(L("正在切换备用线路下载…"), 0.02) }
-            do {
-                try downloadCandidateWithRetry(
-                    url: candidateURL,
-                    userAgent: userAgent,
-                    destinationURL: zipURL,
-                    configuration: configuration,
-                    allowFreshRetry: !hasNext,
-                    onStatus: { onStatus($0, nil) },
-                    onProgress: onProgress
-                )
-                try verifyZipDigestSync(zipURL: zipURL, expectedSHA256: asset.sha256)
-                downloaded = true
-                break
-            } catch {
-                try? FileManager.default.removeItem(at: zipURL)
-                lastError = error
-                let tag = (error as? UpdateInstallError)?.logTag ?? "net-\((error as? URLError)?.code.rawValue ?? -1)"
-                MSnipLog.warning(.app, "Update download (\(candidateURL.host ?? "-")) failed: \(tag)")
+    private func evaluateStagedBundleIfNeeded() {
+        guard !isInstalling, let bundle = stagedBundle, let release = available, bundle.version == release.version else {
+            cancelIdleTimers()
+            return
+        }
+        switch UpdateCheck.decideStagedUpdateAction(
+            mode: modeProvider(),
+            isIdle: isIdleForAutoRestart(),
+            preservesPermissions: bundle.preservesPermissions
+        ) {
+        case .ignore:
+            cancelIdleTimers()
+        case .applyAndSilentRestart:
+            pendingIdleRecheckWork?.cancel(); pendingIdleRecheckWork = nil
+            scheduleQuietIdleAutoApply()
+        case .notifyAndDefer:
+            idleApplyWork?.cancel(); idleApplyWork = nil
+            if defaults.string(forKey: Key.readyNotifiedVersion) != release.version.description {
+                if canPresentNoticeNow() {
+                    defaults.set(release.version.description, forKey: Key.readyNotifiedVersion)
+                    defaults.set(release.version.description, forKey: Key.notifiedVersion)
+                    let subtitle = bundle.preservesPermissions
+                        ? L("将在空闲或退出时自动完成更新")
+                        : L("重启后需重新确认系统权限")
+                    ToastHUD.show(
+                        message: L("MSnip %@ 已下载就绪", release.version.description),
+                        subtitle: subtitle,
+                        actionTitle: L("立即重启 ›"),
+                        essential: true
+                    ) { [weak self] in self?.performUpdate() }
+                }
             }
-        }
-        guard downloaded else { return .failure(lastError) }
-        onStartInstall()
-        do {
-            try verifyAndReplaceApp(
-                zipURL: zipURL,
-                stageDir: stageDir,
-                expectedVersion: release.version,
-                expectedSHA256: asset.sha256,
-                targetAppURL: targetAppURL
-            )
-            return .success(())
-        } catch {
-            return .failure(error)
-        }
-    }
-
-    private nonisolated static func formatMB(_ bytes: Int64) -> String {
-        String(format: "%.1f", max(0.0, Double(bytes) / 1_048_576.0))
-    }
-
-    private nonisolated static func downloadCandidateWithRetry(
-        url: URL,
-        userAgent: String,
-        destinationURL: URL,
-        configuration: URLSessionConfiguration,
-        allowFreshRetry: Bool,
-        onStatus: @escaping @Sendable (String) -> Void,
-        onProgress: @escaping @Sendable (Int64, Int64) -> Void
-    ) throws {
-        let delegate = UpdateDownloadDelegate(destinationURL: destinationURL, onProgress: onProgress)
-        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
-        var resumeData: Data?
-        var didFreshRetry = false
-        for attempt in 0..<3 {
-            let res: Result<Void, Error>
-            if let data = resumeData {
-                res = delegate.runSync(session: session, resumeData: data)
+            if bundle.preservesPermissions || defaults.string(forKey: Key.readyNotifiedVersion) != release.version.description {
+                schedulePendingIdleRecheckIfNeeded()
             } else {
-                var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
-                req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-                res = delegate.runSync(session: session, request: req)
-            }
-            switch res {
-            case .success:
-                return
-            case .failure(let error):
-                let nextResume = ((error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data)
-                    .flatMap { $0.isEmpty ? nil : $0 }
-                let canRetry = (attempt + 1 < 3) && UpdateCheck.isRetryableDownloadError(error)
-                if canRetry, let nextResume {
-                    resumeData = nextResume
-                    onStatus(L("网络波动，正在断点续传…"))
-                    Thread.sleep(forTimeInterval: attempt == 0 ? 0.8 : 1.6)
-                    continue
-                }
-                if canRetry, allowFreshRetry, !didFreshRetry {
-                    didFreshRetry = true
-                    resumeData = nil
-                    onStatus(L("正在连接下载服务器…"))
-                    Thread.sleep(forTimeInterval: 1.0)
-                    continue
-                }
-                throw error
+                pendingIdleRecheckWork?.cancel(); pendingIdleRecheckWork = nil
             }
         }
     }
 
-    private nonisolated static func verifyZipDigestSync(zipURL: URL, expectedSHA256: String) throws {
-        let attrs = try? FileManager.default.attributesOfItem(atPath: zipURL.path)
-        let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
-        guard size > 0, size <= 64 * 1024 * 1024, try sha256Hex(of: zipURL) == expectedSHA256 else {
-            throw UpdateInstallError.checksumMismatch
+    private func cancelIdleTimers() {
+        idleApplyWork?.cancel(); idleApplyWork = nil
+        pendingIdleRecheckWork?.cancel(); pendingIdleRecheckWork = nil
+    }
+
+    private func schedulePendingIdleRecheckIfNeeded() {
+        guard pendingIdleRecheckWork == nil, !isInstalling else { return }
+        var delay: TimeInterval = 2.5
+        #if DEBUG
+        if let d = debugIdleRecheckInterval { delay = d }
+        #endif
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.pendingIdleRecheckWork = nil
+                self.handleIdleStateChanged()
+            }
+        }
+        pendingIdleRecheckWork = work
+        DispatchQueue.mainAfter(delay, execute: work)
+    }
+
+    private func scheduleQuietIdleAutoApply() {
+        guard idleApplyWork == nil else { return }
+        var delay = UpdateCheck.idleAutoApplyQuietPeriod
+        #if DEBUG
+        if let d = debugIdleQuietPeriod { delay = d }
+        #endif
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.idleApplyWork = nil
+                guard !self.isInstalling,
+                      let bundle = self.stagedBundle,
+                      let release = self.available,
+                      bundle.version == release.version else { return }
+                if UpdateCheck.decideStagedUpdateAction(
+                    mode: self.modeProvider(),
+                    isIdle: self.isIdleForAutoRestart(),
+                    preservesPermissions: bundle.preservesPermissions
+                ) == .applyAndSilentRestart {
+                    self.applyStagedAndRelaunch(bundle: bundle, release: release, silentBackgroundRestart: true)
+                } else {
+                    self.evaluateStagedBundleIfNeeded()
+                }
+            }
+        }
+        idleApplyWork = work
+        DispatchQueue.mainAfter(delay, execute: work)
+    }
+
+    private func applyStagedAndRelaunch(bundle: StagedUpdateBundle, release: ReleaseInfo, silentBackgroundRestart: Bool) {
+        cancelIdleTimers()
+        isInstalling = true
+        stagedBundle = nil
+        onAvailabilityChanged?()
+
+        do {
+            try UpdateInstaller.applyStaged(bundle, targetAppURL: targetAppURLProvider())
+            MSnipLog.info(.app, "In-app update installed: \(release.version) (silent=\(silentBackgroundRestart))")
+            clearCachedRelease()
+            setAvailable(nil)
+            if silentBackgroundRestart {
+                triggerRelaunch(arguments: ["--tray"])
+            } else {
+                ToastHUD.show(message: L("✓ 更新已就绪，正在重启 MSnip…"), essential: true)
+                DispatchQueue.mainAfter(0.25) { [weak self] in self?.triggerRelaunch(arguments: []) }
+            }
+        } catch {
+            isInstalling = false
+            if silentBackgroundRestart {
+                let tag = (error as? UpdateInstallError)?.logTag ?? "replace"
+                MSnipLog.warning(.app, "Silent auto-update apply failed: \(tag)")
+            } else {
+                presentInstallFailure(error)
+            }
         }
     }
 
-    nonisolated static func verifyAndReplaceApp(
-        zipURL: URL,
-        stageDir: URL,
-        expectedVersion: AppVersion,
-        expectedSHA256: String,
-        targetAppURL: URL
-    ) throws {
-        let fm = FileManager.default
-        try verifyZipDigestSync(zipURL: zipURL, expectedSHA256: expectedSHA256)
+    private func triggerRelaunch(arguments: [String]) {
+        #if DEBUG
+        if let debugRelaunchHandler {
+            debugRelaunchHandler(arguments)
+            return
+        }
+        #endif
+        if arguments.isEmpty { MSnipRelauncher.relaunch() }
+        else { MSnipRelauncher.relaunch(arguments: arguments) }
+    }
 
-        // 2) 使用系统 ditto 无 shell 解压至私有临时目录
-        let extractDir = stageDir.appendingPathComponent("extract", isDirectory: true)
-        try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
-        guard LocalCertificateSigner.exec("/usr/bin/ditto", ["-xk", zipURL.path, extractDir.path], 0).0 == 0 else {
-            throw UpdateInstallError.extractFailed
-        }
+    private func cancelSilentPreDownload(waitUpTo: TimeInterval = 0) {
+        guard preDownloadVersion != nil else { return }
+        preDownloadCancelToken?.cancel(waitForCleanupUpTo: waitUpTo)
+        preDownloadCancelToken = nil
+        preDownloadVersion = nil
+        promotedPreDownloadToForeground = false
+        downloadSessionToken &+= 1
+    }
 
-        // 3) 核验包身份、版本号、目标芯片架构与代码签名
-        let stagedAppURL = extractDir.appendingPathComponent("MSnip.app", isDirectory: true)
-        let plistURL = stagedAppURL.appendingPathComponent("Contents/Info.plist")
-        let binURL = stagedAppURL.appendingPathComponent("Contents/MacOS/MSnip")
-        guard let plistData = try? Data(contentsOf: plistURL),
-              let plist = (try? PropertyListSerialization.propertyList(from: plistData, format: nil)) as? [String: Any],
-              plist["CFBundleIdentifier"] as? String == UpdateCheck.bundleIdentifier,
-              let rawVer = plist["CFBundleShortVersionString"] as? String,
-              AppVersion(rawVer) == expectedVersion,
-              let binHandle = try? FileHandle(forReadingFrom: binURL) else {
-            throw UpdateInstallError.invalidPackage
-        }
-        let headerData = binHandle.readData(ofLength: 8)
-        binHandle.closeFile()
-        guard UpdateCheck.matchesMachOArchitecture(headerData: headerData) else {
-            throw UpdateInstallError.invalidPackage
-        }
-        guard LocalCertificateSigner.exec("/usr/bin/codesign", ["--verify", "--deep", "--strict", stagedAppURL.path], 0).0 == 0 else {
-            throw UpdateInstallError.invalidSignature
-        }
-        let currentSignature = LocalCertificateSigner.inspectSignature(of: targetAppURL)
-        let stagedSignature = LocalCertificateSigner.inspectSignature(of: stagedAppURL)
-        guard UpdateCheck.validateUpdateSignature(current: currentSignature, staged: stagedSignature) else {
-            throw UpdateInstallError.invalidSignature
-        }
+    private func discardStagedBundle() {
+        cancelIdleTimers()
+        guard let bundle = stagedBundle else { return }
+        stagedBundle = nil
+        bundle.cleanup()
+        onAvailabilityChanged?()
+    }
 
-        // 3.5) 若本机有匹配指纹的固定证书（或 ad-hoc 升级且钥匙串已有可用 MSnip Local Signer），在独立副本重签以保留系统权限
-        let (installAppURL, finalSignature) = LocalCertificateSigner.resignStagedUpdateIfApplicable(
-            stagedAppURL: stagedAppURL,
-            stageDir: stageDir,
-            currentSignature: currentSignature,
-            stagedSignature: stagedSignature
+    #if DEBUG
+    func debugStage(_ bundle: StagedUpdateBundle, for release: ReleaseInfo) {
+        setAvailable(release)
+        stagedBundle = bundle
+        onAvailabilityChanged?()
+        evaluateStagedBundleIfNeeded()
+    }
+
+    func debugBindPreDownload(version: AppVersion, token: UpdateDownloadCancelToken) {
+        preDownloadVersion = version
+        preDownloadCancelToken = token
+        promotedPreDownloadToForeground = false
+    }
+    #endif
+
+    @inline(never)
+    private func showInstallProgress(downloading: Bool, version: String, subtitle: String, fraction: Double) {
+        ToastHUD.showProgress(
+            message: downloading ? L("正在下载 MSnip %@…", version) : L("正在校验并安装 MSnip %@…", version),
+            subtitle: subtitle,
+            progress: fraction
         )
-
-        // 4) 原子替换目标 .app（失败自动保留原版），并按签名与根证书指纹精确决定是否清理旧 TCC 记录
-        guard LocalCertificateSigner.atomicReplaceAndResetTCC(
-            targetAppURL: targetAppURL,
-            stagedAppURL: installAppURL,
-            backupName: "MSnip.app.update-backup",
-            previousSignature: currentSignature,
-            finalSignature: finalSignature
-        ) else {
-            throw UpdateInstallError.replaceFailed
-        }
     }
 
-    private nonisolated static func sha256Hex(of fileURL: URL) throws -> String {
-        let fh = try FileHandle(forReadingFrom: fileURL)
-        defer { fh.closeFile() }
-        var hasher = SHA256()
-        while true {
-            let chunk = fh.readData(ofLength: 262_144)
-            if chunk.isEmpty { break }
-            hasher.update(data: chunk)
+    private func presentInstallFailure(_ error: Error) {
+        let reason = (error as? UpdateInstallError)?.userMessage ?? L("下载超时或网络中断")
+        let tag = (error as? UpdateInstallError)?.logTag ?? "net-\((error as? URLError)?.code.rawValue ?? -1)"
+        MSnipLog.warning(.app, "In-app update failed: \(tag)")
+        ToastHUD.show(message: L("自动更新失败：%@", reason), actionTitle: L("打开发布页 ›"), essential: true) { [weak self] in
+            self?.openReleasePage()
         }
-        return CloudRequestHelper.hexString(Data(hasher.finalize()))
     }
 
     // MARK: - Cache & State
@@ -522,6 +703,7 @@ final class UpdateChecker {
 
     private func finish(
         _ outcome: Outcome,
+        userInitiated: Bool,
         parsedRelease: ReleaseInfo? = nil,
         newETag: String? = nil,
         newETagEndpoint: String? = nil,
@@ -554,9 +736,18 @@ final class UpdateChecker {
         switch outcome {
         case .available(let release):
             defaults.set(Date().timeIntervalSince1970, forKey: Key.lastCheckedAt)
+            if userInitiated || available?.version != release.version { lastPreDownloadFailureAt = nil }
+            if let staged = stagedBundle, staged.version != release.version { discardStagedBundle() }
+            if let dlVer = preDownloadVersion, !promotedPreDownloadToForeground, dlVer != release.version {
+                cancelSilentPreDownload()
+            }
             setAvailable(release)
+            if userInitiated { defaults.set(release.version.description, forKey: Key.notifiedVersion) }
+            coordinatePostCheckActions(userInitiated: userInitiated)
         case .upToDate:
             defaults.set(Date().timeIntervalSince1970, forKey: Key.lastCheckedAt)
+            if !promotedPreDownloadToForeground { cancelSilentPreDownload() }
+            discardStagedBundle()
             setAvailable(nil)
         case .failed:
             break
@@ -603,124 +794,5 @@ final class UpdateChecker {
         guard release != available else { return }
         available = release
         onAvailabilityChanged?()
-    }
-}
-
-private final class UpdateDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
-    private let destinationURL: URL
-    private let onProgress: @Sendable (Int64, Int64) -> Void
-    private let lock = NSLock()
-    private var semaphore: DispatchSemaphore?
-    private var outcome: Result<Void, Error>?
-    private var activeTaskID: Int?
-    private var lastReportUptime: TimeInterval = 0
-
-    init(destinationURL: URL, onProgress: @escaping @Sendable (Int64, Int64) -> Void) {
-        self.destinationURL = destinationURL
-        self.onProgress = onProgress
-    }
-
-    func runSync(session: URLSession, request: URLRequest) -> Result<Void, Error> {
-        runTask(session.downloadTask(with: request))
-    }
-
-    func runSync(session: URLSession, resumeData: Data) -> Result<Void, Error> {
-        runTask(session.downloadTask(withResumeData: resumeData))
-    }
-
-    private func runTask(_ task: URLSessionDownloadTask) -> Result<Void, Error> {
-        let sem = DispatchSemaphore(value: 0)
-        lock.lock()
-        semaphore = sem
-        outcome = nil
-        activeTaskID = task.taskIdentifier
-        lastReportUptime = 0
-        lock.unlock()
-        task.resume()
-        sem.wait()
-        lock.lock()
-        let result = outcome ?? .failure(UpdateInstallError.downloadFailed)
-        lock.unlock()
-        return result
-    }
-
-    private func finish(taskID: Int, _ result: Result<Void, Error>) {
-        lock.lock()
-        guard activeTaskID == taskID else { lock.unlock(); return }
-        activeTaskID = nil
-        outcome = result
-        let sem = semaphore
-        semaphore = nil
-        lock.unlock()
-        sem?.signal()
-    }
-
-    private func emitProgress(taskID: Int, written: Int64, expected: Int64, force: Bool) {
-        let now = ProcessInfo.processInfo.systemUptime
-        lock.lock()
-        guard activeTaskID == taskID else { lock.unlock(); return }
-        let shouldReport = force || (now - lastReportUptime) >= 0.08 || (expected > 0 && written >= expected)
-        if shouldReport { lastReportUptime = now }
-        lock.unlock()
-        if shouldReport { onProgress(written, expected) }
-    }
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didResumeAtOffset fileOffset: Int64, expectedTotalBytes: Int64) {
-        emitProgress(taskID: downloadTask.taskIdentifier, written: fileOffset, expected: expectedTotalBytes, force: true)
-    }
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        emitProgress(taskID: downloadTask.taskIdentifier, written: totalBytesWritten, expected: totalBytesExpectedToWrite, force: false)
-    }
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        guard let http = downloadTask.response as? HTTPURLResponse,
-              http.statusCode == 200 || http.statusCode == 206,
-              downloadTask.response?.url?.scheme == "https" else {
-            finish(taskID: downloadTask.taskIdentifier, .failure(UpdateInstallError.downloadFailed))
-            return
-        }
-        do {
-            try? FileManager.default.removeItem(at: destinationURL)
-            try FileManager.default.moveItem(at: location, to: destinationURL)
-            finish(taskID: downloadTask.taskIdentifier, .success(()))
-        } catch {
-            finish(taskID: downloadTask.taskIdentifier, .failure(UpdateInstallError.downloadFailed))
-        }
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        finish(taskID: task.taskIdentifier, .failure(error ?? UpdateInstallError.downloadFailed))
-    }
-}
-
-private enum UpdateInstallError: Error {
-    case downloadFailed
-    case checksumMismatch
-    case extractFailed
-    case invalidPackage
-    case invalidSignature
-    case replaceFailed
-
-    var logTag: String {
-        switch self {
-        case .downloadFailed:   return "download"
-        case .checksumMismatch: return "sha256"
-        case .extractFailed:    return "extract"
-        case .invalidPackage:   return "package"
-        case .invalidSignature: return "codesign"
-        case .replaceFailed:    return "replace"
-        }
-    }
-
-    var userMessage: String {
-        switch self {
-        case .downloadFailed:   return L("下载失败，请检查网络")
-        case .checksumMismatch: return L("安装包完整性校验未通过")
-        case .extractFailed:    return L("安装包解压失败")
-        case .invalidPackage:   return L("安装包版本或架构校验失败")
-        case .invalidSignature: return L("安装包签名校验未通过")
-        case .replaceFailed:    return L("替换应用失败，请确认权限")
-        }
     }
 }

@@ -1736,6 +1736,15 @@
 "✓ 更新已就绪，正在重启 MSnip…" = "✓ Update ready, relaunching MSnip…";
 "下载超时或网络中断" = "Download timed out or connection interrupted";
 "自动更新失败：%@" = "Auto-update failed: %@";
+"更新已取消" = "Update cancelled";
+"自动检查" = "Check Only";
+"自动更新" = "Auto-Update";
+"关闭：仅在点击左上角版本号时检查；自动检查（默认）：后台每日静默检查并提醒一次；自动更新：后台静默下载校验，空闲且不掉权限时自动替换重启，或在退出时完成升级" = "Off: check only when clicking the version badge. Check Only (default): check silently once a day and notify once per release. Auto-Update: pre-download and verify in the background, then relaunch when idle (if permissions stay intact) or apply on quit";
+"MSnip %@ 已下载就绪" = "MSnip %@ is ready to install";
+"将在空闲或退出时自动完成更新" = "Will install automatically when idle or when you quit MSnip";
+"重启后需重新确认系统权限" = "System permissions will need to be re-confirmed after relaunch";
+"重启以更新到 %@…" = "Relaunch to Update to %@…";
+"新版本已在后台下载校验就绪，点击立即替换并重启到 %@" = "Downloaded and verified in the background; click to replace and relaunch into %@";
 "打开发布页 ›" = "Open Releases ›";
 "下载失败，请检查网络" = "Download failed, please check your connection";
 "安装包完整性校验未通过" = "Package integrity verification failed";

@@ -295,7 +295,7 @@ No account, no analytics, and captures stay on your Mac by default. Network acce
 
 - **Online translation, AI polish/explain, cloud OCR, or cloud LaTeX**: sends only the selected text or image to the provider you chose.
 - **Search / Open Link** on the selection bar: opens your chosen search engine or URL in your default browser only when clicked.
-- **Math preview & update check**: loads a pinned, integrity-checked KaTeX script from jsDelivr (falls back to offline MathML), and checks GitHub Releases on demand with ETag reuse (no idle polling).
+- **Math preview & updates**: loads a pinned, integrity-checked KaTeX script from jsDelivr (falls back to offline MathML), and checks for updates once a day with ETag reuse by default (switchable in **Settings › General › Auto-Update** between **Off**, **Check Only**, and background **Auto-Update**).
 
 Local logs in `~/Library/Logs/MSnip` (~1 MB max) exclude screenshots, text, and keys, and are exported only when you click **Copy Diagnostics**.
 

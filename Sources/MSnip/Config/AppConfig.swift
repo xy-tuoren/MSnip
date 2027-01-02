@@ -54,6 +54,7 @@ struct AppConfig: Codable {
     var quickAccessMode: QuickAccessDisplayMode = .saveAndCapture
     var toastDurationSeconds: Double = ToastDurationPolicy.defaultSeconds
     var captureHistoryLimit: Int = CaptureHistoryLimitPolicy.defaultLimit
+    var autoUpdateMode: AutoUpdateMode = .checkOnly
     var collageOptions: CollageOptions = CollageOptions()
 
     private enum CodingKeys: String, CodingKey {
@@ -68,7 +69,7 @@ struct AppConfig: Codable {
         case exportImageFormat, exportAt1xScale, appearanceMode, surfaceStyle, terminalPasteAdaptEnabled
         case filenameTemplate, backdropAspectRatio, backdropWatermark, captureWatermark, captureCornerRadiusRatio
         case pinGlowStrength, topShelfHoverEnabled, topShelfTriggerMode, topShelfTriggerZone, autoAddScreenshotsToShelf
-        case showQuickAccessOverlay, quickAccessMode, toastDurationSeconds, captureHistoryLimit, collageOptions
+        case showQuickAccessOverlay, quickAccessMode, toastDurationSeconds, captureHistoryLimit, autoUpdateMode, collageOptions
     }
 
     init() {}
@@ -202,6 +203,7 @@ struct AppConfig: Codable {
         showQuickAccessOverlay = (quickAccessMode != .off)
         toastDurationSeconds = ToastDurationPolicy.clamped(Self.decodeVal(c, Double.self, .toastDurationSeconds) ?? ToastDurationPolicy.defaultSeconds)
         captureHistoryLimit = CaptureHistoryLimitPolicy.clamped(Self.decodeInt(c, .captureHistoryLimit, CaptureHistoryLimitPolicy.defaultLimit))
+        autoUpdateMode = AutoUpdateMode(configKey: Self.decodeString(c, .autoUpdateMode, "checkOnly"))
         collageOptions = Self.decodeVal(c, CollageOptions.self, .collageOptions) ?? CollageOptions()
         if let savedWM = Self.decodeVal(c, CaptureWatermarkConfig.self, .captureWatermark) {
             captureWatermark = savedWM
@@ -281,6 +283,7 @@ struct AppConfig: Codable {
         try Self.encodeVal(&c, quickAccessMode, .quickAccessMode)
         try Self.encodeVal(&c, ToastDurationPolicy.clamped(toastDurationSeconds), .toastDurationSeconds)
         try Self.encodeVal(&c, CaptureHistoryLimitPolicy.clamped(captureHistoryLimit), .captureHistoryLimit)
+        try Self.encodeVal(&c, autoUpdateMode.configKey, .autoUpdateMode)
         try Self.encodeVal(&c, collageOptions, .collageOptions)
     }
 
@@ -548,7 +551,8 @@ enum AppConfigPortability {
 
     private static let knownConfigKeys: Set<String> = """
     hotKeyPreset colorCopyFormat exportImageFormat appearanceMode surfaceStyle recordingOptions ocrPresentation \
-    preferredRecordingFormat topShelfTriggerMode topShelfTriggerZone autoAddScreenshotsToShelf pinGlowStrength terminalPasteAdaptEnabled
+    preferredRecordingFormat topShelfTriggerMode topShelfTriggerZone autoAddScreenshotsToShelf pinGlowStrength \
+    terminalPasteAdaptEnabled autoUpdateMode
     """.wordSet
 
     private static func looksLikeMSnipConfig(_ dict: [String: Any]) -> Bool {
@@ -596,6 +600,7 @@ enum AppConfigPortability {
           - Appearance: \(config.appearanceMode.rawValue) (surface=\(config.surfaceStyle.rawValue))
           - Top Shelf: \(config.topShelfTriggerMode.rawValue) (zone=\(config.topShelfTriggerZone.rawValue))
           - Terminal Paste Adapt: \(config.terminalPasteAdaptEnabled)
+          - Auto Update: \(config.autoUpdateMode.configKey)
           - Menu Bar Icon: \(config.showMenuBarIcon ? "Shown" : "Hidden")
         \(DiagnosticLogging.reportSection())
         """

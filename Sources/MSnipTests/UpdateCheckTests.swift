@@ -374,4 +374,68 @@ func testUpdateCheck() {
     check(!UpdateCheck.isUserCancelledTrustError(status: 0, stderr: "")
           && !UpdateCheck.isUserCancelledTrustError(status: 1, stderr: "permission denied"),
           "成功或其他错误不得误判为用户取消")
+
+    // 13) 自动更新三档策略、静默检查门禁、预下载应用时机与退出替换决策
+    check(AutoUpdateMode.all == [.off, .checkOnly, .autoInstall], "自动更新应按 关闭 / 自动检查 / 自动更新 顺序排列")
+    for mode in AutoUpdateMode.all {
+        check(AutoUpdateMode(configKey: mode.configKey) == mode, "AutoUpdateMode 键名转换应保持原值: \(mode.configKey)")
+    }
+    check(AutoUpdateMode(configKey: "legacy_unknown") == .checkOnly && AutoUpdateMode(configKey: "") == .checkOnly,
+          "未知或空的自动更新配置键应安全回退为默认的 checkOnly")
+
+    check(!UpdateCheck.shouldAllowSilentCheck(mode: .off) && !UpdateCheck.shouldScheduleBackgroundChecks(mode: .off),
+          "关闭模式下应完全禁止非用户主动点击的静默更新检查与后台调度")
+    check(UpdateCheck.shouldAllowSilentCheck(mode: .checkOnly) && UpdateCheck.shouldScheduleBackgroundChecks(mode: .checkOnly),
+          "自动检查模式应允许静默检查与后台调度")
+    check(UpdateCheck.shouldAllowSilentCheck(mode: .autoInstall) && UpdateCheck.shouldScheduleBackgroundChecks(mode: .autoInstall),
+          "自动更新模式应允许静默检查与后台调度")
+
+    let v160 = AppVersion("1.6.0")!
+    let v161 = AppVersion("1.6.1")!
+    check(UpdateCheck.autoUpdateTempPrefix == "msnip-autoupd-"
+          && "msnip-autoupd-123".hasPrefix(UpdateCheck.autoUpdateTempPrefix)
+          && !"msnip-upd-123".hasPrefix(UpdateCheck.autoUpdateTempPrefix),
+          "后台预下载临时目录前缀必须严格匹配 msnip-autoupd- 且不误命中前台 msnip-upd-")
+    check(!UpdateCheck.shouldShowAutoCheckNotice(mode: .off, userInitiated: false, canInstallAutomatically: true, version: v160, lastNotifiedVersion: nil)
+          && !UpdateCheck.shouldShowAutoCheckNotice(mode: .off, userInitiated: false, canInstallAutomatically: false, version: v160, lastNotifiedVersion: nil),
+          "关闭模式即使当前安装目录不可写也不得弹出后台更新通知")
+    check(!UpdateCheck.shouldShowAutoCheckNotice(mode: .checkOnly, userInitiated: true, canInstallAutomatically: true, version: v160, lastNotifiedVersion: nil),
+          "手动检查由调用方提示，不走后台自动通知分支")
+    check(UpdateCheck.shouldShowAutoCheckNotice(mode: .checkOnly, userInitiated: false, canInstallAutomatically: true, version: v160, lastNotifiedVersion: nil),
+          "自动检查模式首次发现新版本应弹出提醒")
+    check(!UpdateCheck.shouldShowAutoCheckNotice(mode: .checkOnly, userInitiated: false, canInstallAutomatically: true, version: v160, lastNotifiedVersion: "1.6.0"),
+          "同一新版本已通知过时不得重复弹窗打扰")
+    check(UpdateCheck.shouldShowAutoCheckNotice(mode: .checkOnly, userInitiated: false, canInstallAutomatically: true, version: v161, lastNotifiedVersion: "1.6.0"),
+          "发布更高版本后应重新允许弹出单次提醒")
+    check(!UpdateCheck.shouldShowAutoCheckNotice(mode: .autoInstall, userInitiated: false, canInstallAutomatically: true, version: v160, lastNotifiedVersion: nil),
+          "自动更新模式且目录可原地替换时应直接转入后台静默预下载而非先弹检查提醒")
+    check(UpdateCheck.shouldShowAutoCheckNotice(mode: .autoInstall, userInitiated: false, canInstallAutomatically: false, version: v160, lastNotifiedVersion: nil)
+          && !UpdateCheck.shouldShowAutoCheckNotice(mode: .autoInstall, userInitiated: false, canInstallAutomatically: false, version: v160, lastNotifiedVersion: "1.6.0"),
+          "自动更新模式但当前路径不可原地覆盖时应回退单次去重版本提醒")
+
+    check(UpdateCheck.decideStagedUpdateAction(mode: .off, isIdle: true, preservesPermissions: true) == .ignore
+          && UpdateCheck.decideStagedUpdateAction(mode: .checkOnly, isIdle: true, preservesPermissions: true) == .ignore,
+          "非自动更新模式下不得自动应用预下载包")
+    check(UpdateCheck.decideStagedUpdateAction(mode: .autoInstall, isIdle: true, preservesPermissions: true) == .applyAndSilentRestart,
+          "完全空闲且保留系统权限时应自动替换并静默重启")
+    check(UpdateCheck.decideStagedUpdateAction(mode: .autoInstall, isIdle: false, preservesPermissions: true) == .notifyAndDefer,
+          "存在贴图或活动窗口时严禁静默重启，应提示并延后")
+    check(UpdateCheck.decideStagedUpdateAction(mode: .autoInstall, isIdle: true, preservesPermissions: false) == .notifyAndDefer,
+          "替换会重置系统录屏权限（如无固定证书的 ad-hoc 包）时严禁趁无人静默重启，应提示一键重启或在退出时替换")
+
+    check(UpdateCheck.shouldApplyStagedOnTermination(mode: .autoInstall, stagedVersion: v160, availableVersion: v160, currentVersion: "1.5.6")
+          && UpdateCheck.shouldApplyStagedOnTermination(mode: .autoInstall, stagedVersion: v160, availableVersion: nil, currentVersion: "1.5.6"),
+          "退出应用时已暂存包高于当前版本（含无在线缓存）应静默完成替换")
+    check(!UpdateCheck.shouldApplyStagedOnTermination(mode: .autoInstall, stagedVersion: v160, availableVersion: v161, currentVersion: "1.5.6"),
+          "退出应用时若已发现更高版本 1.6.1，严禁装入过时的 1.6.0 暂存包")
+    check(!UpdateCheck.shouldApplyStagedOnTermination(mode: .autoInstall, stagedVersion: v160, availableVersion: v160, currentVersion: "1.6.0")
+          && !UpdateCheck.shouldApplyStagedOnTermination(mode: .autoInstall, stagedVersion: v160, availableVersion: v160, currentVersion: "1.6.1"),
+          "暂存包等于或低于当前运行版本时严禁在退出时静默替换或降级")
+    check(!UpdateCheck.shouldApplyStagedOnTermination(mode: .checkOnly, stagedVersion: v160, availableVersion: v160, currentVersion: "1.5.6")
+          && !UpdateCheck.shouldApplyStagedOnTermination(mode: .off, stagedVersion: v160, availableVersion: v160, currentVersion: "1.5.6"),
+          "已切离自动更新模式后退出应用不得再静默替换")
+    check(!UpdateCheck.shouldApplyStagedOnTermination(mode: .autoInstall, stagedVersion: nil, availableVersion: v160, currentVersion: "1.5.6")
+          && !UpdateCheck.shouldApplyStagedOnTermination(mode: .autoInstall, stagedVersion: v160, availableVersion: v160, currentVersion: nil)
+          && !UpdateCheck.shouldApplyStagedOnTermination(mode: .autoInstall, stagedVersion: v160, availableVersion: v160, currentVersion: "dev"),
+          "无暂存包或开发构建（无合法语义版本号）退出时不得替换")
 }
