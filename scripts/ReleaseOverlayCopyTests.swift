@@ -254,7 +254,7 @@ enum ReleaseOverlayCopyTests {
         checkAutoSnapModes(view.snapshot)
         checkRecordingSetup(view.snapshot)
         checkWindowShortcutRouting(sample: image)
-        view.setAutoSnapEnabled(false)
+        view.setAutoSnapMode(.off)
         var copied: [CGRect] = []
         var copiedWithPath = false
         view.onFinishCopy = { _, _, rect in copied.append(rect) }
@@ -650,8 +650,9 @@ enum ReleaseOverlayCopyTests {
                 let rows = view.shortcutTipsView.rows
                 let key = expected == .windowAndControls ? L("滚轮 / 方向键") : L("方向键")
                 check(rows.contains { $0.key == key }, "提示卡只在可切层时显示滚轮")
-                let action = expected == .off ? L("开启自动识别") : L("关闭自动识别")
-                check(rows.contains { $0.key == view.keyUpper(.toggleAutoSnap) && $0.desc == action }, "提示卡须跟随按键与开关状态")
+                let toggleKey = "\(L("空格")) / \(view.keyUpper(.toggleAutoSnap))"
+                let action = expected == .windowOnly ? L("切控件 / 关识别") : (expected == .off ? L("仅窗 / 开识别") : L("仅窗 / 关识别"))
+                check(rows.contains { $0.key == toggleKey && $0.desc == action }, "提示卡须跟随按键与开关状态")
             }
             view.showShortcutTips = true
             checkTips(mode)
