@@ -1,25 +1,39 @@
 import AppKit
 import Foundation
+import ObjectiveC
 
-/// 防御 AppKit 非可选 `NSFont` 工厂在极端系统运行时瞬态返回 `nil` (`0x0`)，
-/// 并为高频重绘路径提供离散字号缓存，避免把空指针桥接进 `[NSAttributedString.Key: Any]`。
+/// 通过 Objective-C 运行时安全调用系统字体工厂，并为高频重绘路径提供离散字号缓存，
+/// 避免个别 macOS 版本在并发字体回收时瞬态返回 `nil` 并被桥接进 CoreText 属性字典。
 public enum SafeFontSupport {
-    /// 通过不透明指针读取底层对象位模式，防止 Swift/LLVM 基于非可选 `NSFont` 语义折叠判空。
-    @inline(never)
-    private static func rawPointerBits(at address: UnsafeRawPointer) -> UInt {
-        address.load(as: UInt.self)
+    private typealias SizedWeightFactoryIMP = @convention(c) (AnyClass, Selector, CGFloat, CGFloat) -> Unmanaged<NSFont>?
+
+    private static let monospacedSelector = #selector(NSFont.monospacedSystemFont(ofSize:weight:))
+    private static let monospacedDigitSelector = #selector(NSFont.monospacedDigitSystemFont(ofSize:weight:))
+    private static let systemSelector = #selector(NSFont.systemFont(ofSize:weight:))
+
+    /// 以可空 `Unmanaged<NSFont>?` 接收 Objective-C 类工厂返回值，避免 `nonnull` 声明掩盖运行时 `nil`。
+    public static func invokeSizedWeightFactory(
+        on fontClass: AnyClass = NSFont.self,
+        selector: Selector,
+        size: CGFloat,
+        weight: NSFont.Weight
+    ) -> NSFont? {
+        guard let metaclass = object_getClass(fontClass),
+              class_respondsToSelector(metaclass, selector),
+              let imp = class_getMethodImplementation(metaclass, selector) else {
+            return nil
+        }
+        let fn = unsafeBitCast(imp, to: SizedWeightFactoryIMP.self)
+        return autoreleasepool {
+            fn(fontClass, selector, size, weight.rawValue)?.takeUnretainedValue()
+        }
     }
 
-    @inline(never)
-    public static func nonNilFont(_ font: NSFont) -> NSFont? {
-        withUnsafePointer(to: font) { rawPointerBits(at: $0) } == 0 ? nil : font
-    }
-
-    /// 依次尝试候选字体工厂，返回首个底层指针非空的 `NSFont`。
+    /// 依次尝试候选字体工厂，返回首个有效 `NSFont`。
     public static func firstValidFont(_ providers: [() -> NSFont?]) -> NSFont? {
         for provider in providers {
-            if let font = provider(), let valid = nonNilFont(font) {
-                return valid
+            if let font = provider() {
+                return font
             }
         }
         return nil
@@ -27,42 +41,41 @@ public enum SafeFontSupport {
 
     public static func monospacedSystemFont(ofSize size: CGFloat, weight: NSFont.Weight) -> NSFont? {
         firstValidFont([
-            { NSFont.monospacedSystemFont(ofSize: size, weight: weight) },
-            { NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight) },
-            { NSFont.systemFont(ofSize: size, weight: weight) }
+            { invokeSizedWeightFactory(selector: monospacedSelector, size: size, weight: weight) },
+            { invokeSizedWeightFactory(selector: monospacedDigitSelector, size: size, weight: weight) },
+            { invokeSizedWeightFactory(selector: systemSelector, size: size, weight: weight) }
         ])
     }
 
     public static func monospacedDigitSystemFont(ofSize size: CGFloat, weight: NSFont.Weight) -> NSFont? {
         firstValidFont([
-            { NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight) },
-            { NSFont.systemFont(ofSize: size, weight: weight) }
+            { invokeSizedWeightFactory(selector: monospacedDigitSelector, size: size, weight: weight) },
+            { invokeSizedWeightFactory(selector: systemSelector, size: size, weight: weight) }
         ])
     }
 
     public static func roundedSystemFont(ofSize size: CGFloat, weight: NSFont.Weight) -> NSFont? {
         firstValidFont([
             {
-                guard let base = nonNilFont(NSFont.systemFont(ofSize: size, weight: weight)) else { return nil }
+                guard let base = systemFont(ofSize: size, weight: weight) else { return nil }
                 return base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? base
             },
-            { NSFont.systemFont(ofSize: size, weight: weight) },
-            { NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight) }
+            { monospacedDigitSystemFont(ofSize: size, weight: weight) }
         ])
     }
 
     public static func systemFont(ofSize size: CGFloat, weight: NSFont.Weight) -> NSFont? {
         firstValidFont([
-            { NSFont.systemFont(ofSize: size, weight: weight) },
-            { NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight) }
+            { invokeSizedWeightFactory(selector: systemSelector, size: size, weight: weight) },
+            { invokeSizedWeightFactory(selector: monospacedDigitSelector, size: size, weight: weight) }
         ])
     }
 
-    /// 仅在确认 `font` 底层指针非空时写入 `.font` 键，防止 `0x0` 进入 CoreText 属性字典引发崩溃。
+    /// 仅在字体非空时写入 `.font` 键，防止空值进入 CoreText 属性字典引发崩溃。
     public static func textAttributes(font: NSFont?, color: NSColor) -> [NSAttributedString.Key: Any] {
         var attrs: [NSAttributedString.Key: Any] = [.foregroundColor: color]
-        if let font, let valid = nonNilFont(font) {
-            attrs[.font] = valid
+        if let font {
+            attrs[.font] = font
         }
         return attrs
     }
@@ -97,7 +110,7 @@ public final class CountdownTextStyleCache {
     public func numberAttributes(forSize size: CGFloat) -> [NSAttributedString.Key: Any] {
         let key = max(1, Int(size.rounded()))
         if let cached = cachedNumberAttrs[key] { return cached }
-        let font = resolveNumberFont(CGFloat(key)).flatMap(SafeFontSupport.nonNilFont)
+        let font = resolveNumberFont(CGFloat(key))
         let attrs = SafeFontSupport.textAttributes(font: font, color: numberColor)
         if font != nil { cachedNumberAttrs[key] = attrs }
         return attrs
@@ -105,7 +118,7 @@ public final class CountdownTextStyleCache {
 
     public func badgeAttributes() -> [NSAttributedString.Key: Any] {
         if let cached = cachedBadgeAttrs { return cached }
-        let font = resolveBadgeFont().flatMap(SafeFontSupport.nonNilFont)
+        let font = resolveBadgeFont()
         let attrs = SafeFontSupport.textAttributes(font: font, color: badgeColor)
         if font != nil { cachedBadgeAttrs = attrs }
         return attrs

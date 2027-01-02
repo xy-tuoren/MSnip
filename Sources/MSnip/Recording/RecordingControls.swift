@@ -25,6 +25,22 @@ final class RecordingControlBarView: NSView {
     private static let btnH: CGFloat = 30
     private static let btnRadius: CGFloat = 7.5
     private static let coral = MSnipUITheme.rgba(0xED364FFF)
+    private static let labelFont = SafeFontSupport.systemFont(ofSize: 12.5, weight: .semibold)
+        ?? NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+    private static let buttonFont = SafeFontSupport.systemFont(ofSize: 12.0, weight: .semibold)
+        ?? NSFont.systemFont(ofSize: 12.0, weight: .semibold)
+    private static let countdownChipFont = SafeFontSupport.monospacedDigitSystemFont(ofSize: 12.0, weight: .bold)
+        ?? NSFont.systemFont(ofSize: 12.0, weight: .bold)
+    private static let timerFont = SafeFontSupport.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
+        ?? NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+    private static var cachedFormatTagFont: NSFont?
+
+    private static func resolveFormatTagFont() -> NSFont? {
+        if let cached = cachedFormatTagFont { return cached }
+        let font = SafeFontSupport.monospacedSystemFont(ofSize: 10.5, weight: .bold)
+        if let font { cachedFormatTagFont = font }
+        return font
+    }
 
     var onAction: ((Action) -> Void)?
     var format: RecordingFormat = .gif { didSet { refreshLayout() } }
@@ -168,19 +184,19 @@ final class RecordingControlBarView: NSView {
         var x: CGFloat = pad + Self.outerPad
 
         if !isRecording {
-            let lblW = ceil((L("即将录屏") as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .semibold)]).width)
+            let lblW = ceil((L("即将录屏") as NSString).size(withAttributes: [.font: Self.labelFont]).width)
             let divX = round(pad + 12 + 22 + 8 + lblW + 7 + tagW + 10)
             dividerX = divX
             x = divX + 11
             let nowTitle = L("立即开始")
-            let nowW = max(94, ceil(GeekTheme.measureTextWidth(nowTitle, font: NSFont.systemFont(ofSize: 12.0, weight: .semibold)) + 28))
+            let nowW = max(94, ceil(GeekTheme.measureTextWidth(nowTitle, font: Self.buttonFont) + 28))
             let nowRect = CGRect(x: x, y: y, width: nowW, height: h)
             list.append(HitSlot(rect: nowRect, tip: L("跳过倒计时立即开始录制 (↩)"), action: .startRecording, visual: .cta(symbol: "play.fill", symPt: 9.5, text: nowTitle, color: MSnipUITheme.danger)))
             x += nowW + 6
             list.append(iconSlot(x: &x, y: y, symbol: "xmark", tip: L("取消录制"), tint: MSnipUITheme.inkSecondary, filledBg: true, action: .cancel))
         } else {
             let timerSample = timerDigitTier >= 2 ? "00:00:00" : (timerDigitTier == 1 ? "0:00:00" : "00:00")
-            let timerW = ceil((timerSample as NSString).size(withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)]).width)
+            let timerW = ceil((timerSample as NSString).size(withAttributes: [.font: Self.timerFont]).width)
             let divX = round(pad + 12 + 12 + 7 + timerW + 7 + tagW + 10)
             dividerX = divX
             x = divX + 10
@@ -198,7 +214,7 @@ final class RecordingControlBarView: NSView {
             list.append(iconSlot(x: &x, y: y, symbol: "xmark", tip: L("放弃录制 (Esc)"), tint: MSnipUITheme.danger, action: .cancel))
             x += 2
             let copyTitle = L("复制")
-            let copyWidth = max(68, ceil(GeekTheme.measureTextWidth(copyTitle, font: NSFont.systemFont(ofSize: 12.0, weight: .semibold)) + 28))
+            let copyWidth = max(68, ceil(GeekTheme.measureTextWidth(copyTitle, font: Self.buttonFont) + 28))
             let copyRect = CGRect(x: x, y: y, width: copyWidth, height: h)
             list.append(HitSlot(rect: copyRect, tip: L("结束录制并复制到剪贴板 (↩)"), action: .finishCopy, visual: .cta(symbol: "doc.on.doc", symPt: 10.5, text: copyTitle, color: nil)))
         }
@@ -233,7 +249,7 @@ final class RecordingControlBarView: NSView {
         }
 
         if isEncoding {
-            Self.drawOpticalLabel(L("正在封装 %@…", format.badgeTitle), in: barRect, font: NSFont.systemFont(ofSize: 12.5, weight: .semibold), color: MSnipUITheme.accent)
+            Self.drawOpticalLabel(L("正在封装 %@…", format.badgeTitle), in: barRect, font: Self.labelFont, color: MSnipUITheme.accent)
             return
         }
 
@@ -246,20 +262,18 @@ final class RecordingControlBarView: NSView {
             ctx.setStrokeColor(Self.coral.withAlphaComponent(0.55).cgColor)
             ctx.setLineWidth(1.25)
             ctx.strokeEllipse(in: chipRect.insetBy(dx: 0.75, dy: 0.75))
-            Self.drawOpticalLabel("\(cd)", in: chipRect, font: NSFont.monospacedDigitSystemFont(ofSize: 12.0, weight: .bold), color: Self.coral, yBias: 0)
+            Self.drawOpticalLabel("\(cd)", in: chipRect, font: Self.countdownChipFont, color: Self.coral, yBias: 0)
 
-            let lblFont = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
-            let lblW = ceil((L("即将录屏") as NSString).size(withAttributes: [.font: lblFont]).width)
+            let lblW = ceil((L("即将录屏") as NSString).size(withAttributes: [.font: Self.labelFont]).width)
             let lblRect = CGRect(x: chipRect.maxX + 8, y: barRect.minY, width: lblW, height: barRect.height)
-            Self.drawOpticalLabel(L("即将录屏"), in: lblRect, font: lblFont, color: MSnipUITheme.inkPrimary)
+            Self.drawOpticalLabel(L("即将录屏"), in: lblRect, font: Self.labelFont, color: MSnipUITheme.inkPrimary)
             Self.drawFormatTag(format.badgeTitle, atX: lblRect.maxX + 7, midY: barRect.midY, in: ctx)
         } else {
             MSnipUITheme.drawStatusDot(ctx: ctx, center: CGPoint(x: pad + 18, y: barRect.midY), color: isPaused ? MSnipUITheme.warning : MSnipUITheme.danger, halo: true)
             let txt = Self.formattedElapsed(elapsedSeconds)
-            let tFont = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
-            let tW = ceil((txt as NSString).size(withAttributes: [.font: tFont]).width)
+            let tW = ceil((txt as NSString).size(withAttributes: [.font: Self.timerFont]).width)
             let tRect = CGRect(x: pad + 31, y: barRect.minY, width: tW, height: barRect.height)
-            Self.drawOpticalLabel(txt, in: tRect, font: tFont, color: MSnipUITheme.inkPrimary, yBias: 0)
+            Self.drawOpticalLabel(txt, in: tRect, font: Self.timerFont, color: MSnipUITheme.inkPrimary, yBias: 0)
             Self.drawFormatTag(format.badgeTitle, atX: tRect.maxX + 7, midY: barRect.midY, in: ctx)
         }
 
@@ -291,8 +305,8 @@ final class RecordingControlBarView: NSView {
     }
 
     private static func formatTagWidth(for badge: String) -> CGFloat {
-        let f = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .bold)
-        return ceil((badge as NSString).size(withAttributes: [.font: f]).width + 12)
+        let attrs = SafeFontSupport.textAttributes(font: resolveFormatTagFont(), color: MSnipUITheme.inkSecondary)
+        return ceil((badge as NSString).size(withAttributes: attrs).width + 12)
     }
 
     @inline(never)
@@ -300,12 +314,12 @@ final class RecordingControlBarView: NSView {
         let w = formatTagWidth(for: badge)
         let r = CGRect(x: round(x), y: round(midY - 9.5), width: w, height: 19)
         ctx.drawRoundedRect(r.insetBy(dx: 0.5, dy: 0.5), radius: 5, fill: MSnipUITheme.subtleFill.cgColor, stroke: MSnipUITheme.borderHairline.cgColor, lineWidth: 1.0)
-        drawOpticalLabel(badge, in: r, font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .bold), color: MSnipUITheme.inkSecondary, yBias: 0)
+        drawOpticalLabel(badge, in: r, font: resolveFormatTagFont() ?? Self.buttonFont, color: MSnipUITheme.inkSecondary, yBias: 0)
     }
 
     @inline(never)
     private static func drawIconAndLabel(symbol: String, symPt: CGFloat, text: String, in rect: CGRect, color: NSColor) {
-        let font = NSFont.systemFont(ofSize: 12.0, weight: .semibold)
+        let font = Self.buttonFont
         let symW = GeekTheme.symbolEntry(symbol, pointSize: symPt, weight: .bold)?.pointSize.width ?? 10
         let textW = GeekTheme.measureTextWidth(text, font: font)
         let gap: CGFloat = 5.0

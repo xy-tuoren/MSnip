@@ -141,7 +141,25 @@ enum ReleaseRecordingTests {
                 ReleaseTranslationTests.fail("倒计时离屏绘制中心区域为空")
             }
         }
-        print("  ✓ 倒计时 60Hz 离屏渲染（含 >=174pt 格式角标与小选区分支）")
+        let bar = RecordingControlBarView()
+        for format in [RecordingFormat.mp4, .gif] {
+            bar.format = format
+            for recording in [false, true] {
+                bar.isRecording = recording
+                bar.isEncoding = false
+                bar.countdownNumber = 3
+                bar.elapsedSeconds = 12
+                guard let rep = bar.bitmapImageRepForCachingDisplay(in: bar.bounds) else {
+                    ReleaseTranslationTests.fail("无法创建录屏控制条离屏缓存位图")
+                }
+                for tick in 0..<15 {
+                    if recording { bar.elapsedSeconds = TimeInterval(tick) }
+                    else { bar.countdownNumber = max(1, 3 - tick / 5) }
+                    bar.cacheDisplay(in: bar.bounds, to: rep)
+                }
+            }
+        }
+        print("  ✓ 倒计时 60Hz 与录屏控制条离屏渲染（含 >=174pt 格式角标与小选区分支）")
     }
 
     static func run() async throws {
