@@ -188,32 +188,32 @@ enum ScreenCapturer {
     }
 
     @MainActor
-    static func captureAllScreens() async -> [ScreenSnapshot] {
+    static func captureAllScreens(showsCursor: Bool = false) async -> [ScreenSnapshot] {
         registerScreenObserverIfNeeded()
         let screens = NSScreen.screens
         guard !screens.isEmpty else { return [] }
-        return await captureScreens(screens)
+        return await captureScreens(screens, showsCursor: showsCursor)
     }
 
     /// 仅抓取指定单块显示器（供「重截上次区域」直通使用，跳过副屏抓拍与整屏位图解包）
     @MainActor
-    static func captureScreen(displayID: CGDirectDisplayID) async -> ScreenSnapshot? {
+    static func captureScreen(displayID: CGDirectDisplayID, showsCursor: Bool = false) async -> ScreenSnapshot? {
         registerScreenObserverIfNeeded()
         let screens = NSScreen.screens
         guard let target = screens.first(where: { screenDisplayID($0) == displayID }) ?? screens.first else {
             return nil
         }
-        return await captureScreens([target]).first
+        return await captureScreens([target], showsCursor: showsCursor).first
     }
 
     @MainActor
-    private static func captureScreens(_ screens: [NSScreen]) async -> [ScreenSnapshot] {
+    private static func captureScreens(_ screens: [NSScreen], showsCursor: Bool) async -> [ScreenSnapshot] {
         // 还没授权时直接返回空，由调用方打开权限引导；去抓屏会弹出系统授权框，和引导同时出现
         guard canUseScreenCaptureKitSilently else {
             MSnipLog.info(.permission, "Screen recording not granted yet; skipped capture to keep the system prompt away")
             return []
         }
-        if let sck = await captureViaScreenCaptureKit(screens: screens), !sck.isEmpty {
+        if let sck = await captureViaScreenCaptureKit(screens: screens, showsCursor: showsCursor), !sck.isEmpty {
             runtimeVerifiedAccess = true
             return sck
         }
@@ -292,7 +292,7 @@ enum ScreenCapturer {
     }
 
     @MainActor
-    private static func captureViaScreenCaptureKit(screens: [NSScreen]) async -> [ScreenSnapshot]? {
+    private static func captureViaScreenCaptureKit(screens: [NSScreen], showsCursor: Bool) async -> [ScreenSnapshot]? {
         guard let filterMap = await ensureDisplayFilters(for: screens) else { return nil }
 
         var specs: [DisplayCaptureSpec] = []
@@ -306,7 +306,7 @@ enum ScreenCapturer {
             cfg.height = Int((screen.frame.height * scale).rounded())
             cfg.pixelFormat = kCVPixelFormatType_32BGRA
             cfg.colorSpaceName = targetCS
-            cfg.showsCursor = false
+            cfg.showsCursor = showsCursor
             cfg.capturesAudio = false
             // macOS 26/27 上 SCScreenshotManager.captureImage 对整屏 filter 也会误读默认 true 的 ignoreShadowsSingleWindow，导致窗口系统阴影丢失
             cfg.ignoreShadowsDisplay = false

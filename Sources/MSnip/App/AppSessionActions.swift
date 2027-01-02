@@ -568,8 +568,9 @@ extension AppController {
             return
         }
         guard beginScreenRead() else { return }
+        let showsCursor = config.showCursorInScreenshot
         Task { @MainActor [weak self] in
-            let snap = await ScreenCapturer.captureScreen(displayID: target.displayID)
+            let snap = await ScreenCapturer.captureScreen(displayID: target.displayID, showsCursor: showsCursor)
             guard let self else { return }
             self.endScreenRead()
             guard let snap else {

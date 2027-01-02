@@ -7,7 +7,7 @@ import MSnipCore
 final class GeneralModeControls {
     var exportFmtPill: GeekDropdownPill?; var export1xSwitch: GeekToggleSwitch?; var terminalAdaptSwitch: GeekToggleSwitch?
     var appearanceSegment: GeekSegmentControl?; var surfaceStyleSegment: GeekSegmentControl?
-    var captureToolPill: GeekDropdownPill?; var languagePill: GeekDropdownPill?; var themeToggleBtn: GeekButton?
+    var captureToolPill: GeekDropdownPill?; var captureCursorSwitch: GeekToggleSwitch?; var languagePill: GeekDropdownPill?; var themeToggleBtn: GeekButton?
     var gifPresetSegment: GeekSegmentControl?; var mp4ResSegment: GeekSegmentControl?
     var mp4FpsSegment: GeekSegmentControl?; var mp4AudioModeSegment: GeekSegmentControl?
     var recordCursorSwitch: GeekToggleSwitch?; var recordAudioSwitch: GeekToggleSwitch?; var recordMicSwitch: GeekToggleSwitch?
@@ -32,7 +32,7 @@ extension TranslationSettingsWindow {
         let permCard = buildPermissionsCard(y: 18, cardX: cardX, cardW: cardW, in: content)
 
         // 2) 基础
-        let baseCard = makeSettingsCard(title: L("基础"), rows: 9, y: permCard.frame.maxY + sectionGap, cardX: cardX, cardW: cardW, in: content)
+        let baseCard = makeSettingsCard(title: L("基础"), rows: 10, y: permCard.frame.maxY + sectionGap, cardX: cardX, cardW: cardW, in: content)
 
         modeControls.appearanceSegment = addSegmentRow(
             L("外观模式"), row: 0, width: 276, items: AppAppearanceMode.allCases.map(\.title),
@@ -85,6 +85,11 @@ extension TranslationSettingsWindow {
             tip: L("隐藏后快捷键仍然有效；在启动台或访达中再次打开 MSnip 即可回到设置"), in: baseCard, \.showMenuBarIcon
         )
         tipsSwitch = addBoolSwitchRow(L("截图时显示快捷键提示"), row: 7, in: baseCard, \.showShortcutTips)
+        modeControls.captureCursorSwitch = addBoolSwitchRow(
+            L("截图时显示鼠标光标"), row: 8,
+            tip: L("保留冻结画面时的鼠标光标，适用于常规、全屏、延时和重截截图。快捷识字、翻译、长截图和录屏不受影响。"),
+            in: baseCard, \.showCursorInScreenshot
+        )
 
         let saveY = baseCard.bounds.height - rowH
         baseCard.addHairline(atY: saveY)
@@ -162,6 +167,7 @@ extension TranslationSettingsWindow {
         loginSwitch.isOn = LaunchAtLoginManager.isEnabled
         menuBarIconSwitch?.isOn = cfg.showMenuBarIcon
         tipsSwitch.isOn = cfg.showShortcutTips
+        modeControls.captureCursorSwitch?.isOn = cfg.showCursorInScreenshot
         autoSnapSegment.selectedIndex = cfg.autoSnapMode.rawValue
         modeControls.captureToolPill?.selectedIndex = CaptureToolPreference.choices.firstIndex(of: cfg.captureTool) ?? 0
         modeControls.languagePill?.selectedIndex = MSnipInterfaceLanguage.allCases.firstIndex(of: .current()) ?? 0
@@ -728,17 +734,9 @@ extension TranslationSettingsWindow {
     }
 
     @inline(never) private func addGeneralNumericStepperRow(
-        _ title: String,
-        row: Int,
-        width: CGFloat,
-        unit: String,
-        tip: String,
-        inputHint: String,
-        minusLabel: String,
-        plusLabel: String,
-        in card: GeekCardView,
-        onStep: @escaping (Int) -> Void,
-        onCommitRaw: @escaping (String) -> Void
+        _ title: String, row: Int, width: CGFloat, unit: String, tip: String,
+        inputHint: String, minusLabel: String, plusLabel: String, in card: GeekCardView,
+        onStep: @escaping (Int) -> Void, onCommitRaw: @escaping (String) -> Void
     ) -> GeekNumericStepper {
         let insetX: CGFloat = 16, rowH: CGFloat = 44, ctrlH: CGFloat = 28, ctrlY: CGFloat = 8
         let y = rowH * CGFloat(row)

@@ -205,6 +205,8 @@
 "切换全应用窗口、悬浮通知与暂存架的外观主题（也可点击右上角一键切换）" = "Theme for all MSnip windows, notifications and the Shelf (also switchable from the top-right button)";
 "开机自动启动" = "Launch at login";
 "截图时显示快捷键提示" = "Show shortcut tips while capturing";
+"截图时显示鼠标光标" = "Show pointer in screenshots";
+"保留冻结画面时的鼠标光标，适用于常规、全屏、延时和重截截图。快捷识字、翻译、长截图和录屏不受影响。" = "Include the pointer in standard, full-screen, delayed, and repeat captures. Quick OCR, translate, scrolling capture, and recording are unaffected.";
 "截图时自动识别" = "Auto-detect while capturing";
 "仅窗口" = "Windows only";
 "窗口与控件" = "Windows & controls";

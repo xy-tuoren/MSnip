@@ -18,6 +18,7 @@ struct AppConfig: Codable {
     var recentSaveDirectories: [String] = []
     var colorCopyFormat: ColorCopyFormat = .hex
     var showShortcutTips: Bool = true
+    var showCursorInScreenshot: Bool = false
     var autoSnapMode: AutoSnapMode = .windowAndControls
     var showMenuBarIcon: Bool = true
     var preferredRecordingFormat: RecordingFormat = .gif
@@ -62,7 +63,7 @@ struct AppConfig: Codable {
         case defaultColorIndex, defaultLineWidth, lastSaveDirectory, recentSaveDirectories
         case pickedColor, textSizeStep, redactionSizeStep, shapeStyle, dashed, polyline
         case captureTool, lastTool, shapeTool, brushTool, redactionTool, redactionColor
-        case colorCopyFormat, showShortcutTips, autoSnapEnabled, autoSnapMode, showMenuBarIcon, preferredRecordingFormat, recordInteractionHUD, recordingOptions, defaultTextCapsule, defaultArrowStyle
+        case colorCopyFormat, showShortcutTips, showCursorInScreenshot, autoSnapEnabled, autoSnapMode, showMenuBarIcon, preferredRecordingFormat, recordInteractionHUD, recordingOptions, defaultTextCapsule, defaultArrowStyle
         case ocrAutoOpenDualPane, ocrPresentation, ocrPresentationRevision, ocrAutoPolicy, translateAutoOpenDualPane
         case selectionBubbleEnabled, selectionBubblePlacement, selectionBubbleCompactIcon, selectionBubbleActions, selectionBubbleActionOrder, selectionBubbleActionsRevision, selectionSearchEngine, textTranslateShowDictionary, textTranslatePlacement
         case exportImageFormat, exportAt1xScale, appearanceMode, surfaceStyle, terminalPasteAdaptEnabled
@@ -145,6 +146,7 @@ struct AppConfig: Codable {
         recentSaveDirectories = Self.decodeVal(c, [String].self, .recentSaveDirectories) ?? []
         colorCopyFormat = Self.decodeVal(c, ColorCopyFormat.self, .colorCopyFormat) ?? .hex
         showShortcutTips = Self.decodeBool(c, .showShortcutTips, true)
+        showCursorInScreenshot = Self.decodeBool(c, .showCursorInScreenshot, false)
         autoSnapMode = AutoSnapMode(rawValue: Self.decodeInt(c, .autoSnapMode, -1))
             ?? (Self.decodeBool(c, .autoSnapEnabled, true) ? .windowAndControls : .off)
         showMenuBarIcon = Self.decodeBool(c, .showMenuBarIcon, true)
@@ -238,6 +240,7 @@ struct AppConfig: Codable {
         try Self.encodeVal(&c, recentSaveDirectories, .recentSaveDirectories)
         try Self.encodeVal(&c, colorCopyFormat, .colorCopyFormat)
         try Self.encodeVal(&c, showShortcutTips, .showShortcutTips)
+        try Self.encodeVal(&c, showCursorInScreenshot, .showCursorInScreenshot)
         try Self.encodeVal(&c, autoSnapMode.rawValue, .autoSnapMode)
         try Self.encodeVal(&c, autoSnapMode != .off, .autoSnapEnabled) // 供旧版读取
         try Self.encodeVal(&c, showMenuBarIcon, .showMenuBarIcon)
@@ -591,6 +594,7 @@ enum AppConfigPortability {
           - HotKey Preset: \(config.hotKeyPreset.rawValue) (forceTap=\(config.forcePriorityHotKeys))
           - Pin Glow: \(Int((config.pinGlowStrength * 100).rounded()))%
           - Export Format: \(config.exportImageFormat.rawValue) (1xScale=\(config.exportAt1xScale))
+          - Screenshot Cursor: \(config.showCursorInScreenshot)
           - Recording: \(config.preferredRecordingFormat.rawValue), GIF \(ro.clampedGifFPS)fps/\(ro.clampedGifMaxLongSide)px, MP4 \(ro.mp4Resolution.rawValue)/\(ro.mp4FPSMode.rawValue)/audioMode=\(ro.mp4AudioTrackMode.rawValue), cursor=\(ro.showsCursor), audio=\(ro.captureSystemAudio), mic=\(ro.captureMicrophone)
           - Translation Active Kind: \(transKind), selectionBubble=\(config.selectionBubbleEnabled)(\(config.selectionBubblePlacement.rawValue),compact=\(config.selectionBubbleCompactIcon)), dict=\(config.textTranslateShowDictionary), placement=\(config.textTranslatePlacement.rawValue)
           - Appearance: \(config.appearanceMode.rawValue) (surface=\(config.surfaceStyle.rawValue))

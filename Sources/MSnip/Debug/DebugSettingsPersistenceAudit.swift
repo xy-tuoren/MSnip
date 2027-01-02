@@ -60,6 +60,28 @@ enum DebugSettingsPersistenceAudit {
                 expectEvents(["app"], 0, "Save each shelf change once")
             }
         } else { failures.append("Missing screenshot automation switch") }
+        if let cursorToggle = settings.modeControls.captureCursorSwitch {
+            let legacy = try? JSONDecoder().decode(AppConfig.self, from: Data("{}".utf8))
+            let invalid = try? JSONDecoder().decode(AppConfig.self, from: Data(#"{"showCursorInScreenshot":"yes"}"#.utf8))
+            expect(!cursorToggle.isOn && !appConfig.showCursorInScreenshot
+                   && legacy?.showCursorInScreenshot == false && invalid?.showCursorInScreenshot == false,
+                   "Screenshot cursor must default to off")
+            expect(GeekAccessibility.name(of: cursorToggle) == L("截图时显示鼠标光标"),
+                   "Screenshot cursor switch must expose its row label")
+            for on in [true, false] {
+                cursorToggle.onToggle?(on)
+                settings.refreshGeneralPageUI()
+                let data = try? JSONEncoder().encode(appConfig)
+                let roundTrip = data.flatMap { try? JSONDecoder().decode(AppConfig.self, from: $0) }
+                expect(cursorToggle.isOn == on && appConfig.showCursorInScreenshot == on && roundTrip?.showCursorInScreenshot == on,
+                       "Screenshot cursor setting must round-trip")
+                expectEvents(["app"], 0, "Save each screenshot cursor change once")
+            }
+            let allowedModes = [OverlayQuickLaunchMode.standard, .quickOCR, .quickSilentOCR,
+                                .quickTranslate, .quickLongShot, .quickLatex, .quickRecord]
+                .filter(\.allowsScreenshotCursor)
+            expect(allowedModes == [.standard], "Only standard screenshot overlay should freeze the pointer")
+        } else { failures.append("Missing screenshot cursor switch") }
         // 只有一个持久化选项。旧开关与未知值都能回退，不把刷新 UI 当成用户操作。
         func decodedMode(_ json: String) -> AutoSnapMode? {
             (try? JSONDecoder().decode(AppConfig.self, from: Data(json.utf8)))?.autoSnapMode

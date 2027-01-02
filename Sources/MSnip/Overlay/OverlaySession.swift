@@ -433,6 +433,8 @@ enum OverlayQuickLaunchMode: Equatable {
     case quickLatex
     case quickRecord
 
+    var allowsScreenshotCursor: Bool { self == .standard }
+
     var hudPrefix: String {
         switch self {
         case .standard:       return ""
