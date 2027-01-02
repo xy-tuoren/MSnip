@@ -116,7 +116,36 @@ enum ReleaseRecordingTests {
         print("  ✓ 启动清理、24 小时录屏保留、剪贴板文件保护及再次回收")
     }
 
+    /// 真实离屏连续绘制录屏倒计时帧（覆盖 >=174pt 底部格式角标分支与小选区纯数字分支）。
+    private static func checkCountdownRendering() {
+        let sizes: [(NSSize, String)] = [
+            (NSSize(width: 320, height: 240), "MP4"),
+            (NSSize(width: 240, height: 200), "GIF"),
+            (NSSize(width: 120, height: 120), "MP4")
+        ]
+        for (size, badge) in sizes {
+            let view = LongShotBorderView(frame: NSRect(origin: .zero, size: size))
+            view.statusStyle = .warning
+            view.countdownFormatBadge = badge
+            guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+                ReleaseTranslationTests.fail("无法创建倒计时离屏缓存位图")
+            }
+            for frame in 0..<60 {
+                let progress = CGFloat(60 - frame) / 60.0
+                view.countdownNumber = min(3, max(1, Int(ceil(progress * 3.0))))
+                view.countdownProgress = progress
+                view.cacheDisplay(in: view.bounds, to: rep)
+            }
+            let mid = rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)
+            guard let mid, mid.alphaComponent > 0.5 else {
+                ReleaseTranslationTests.fail("倒计时离屏绘制中心区域为空")
+            }
+        }
+        print("  ✓ 倒计时 60Hz 离屏渲染（含 >=174pt 格式角标与小选区分支）")
+    }
+
     static func run() async throws {
+        checkCountdownRendering()
         checkPreRecordControls()
         let config = try JSONDecoder().decode(AppConfig.self, from: Data("""
         {"recordingOptions":{"gifFPS":19,"showsCursor":false,"captureSystemAudio":true,

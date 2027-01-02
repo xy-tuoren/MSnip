@@ -15,6 +15,13 @@ final class LongShotBorderView: NSView, SurfaceRefreshable {
 
     static let sidePad: CGFloat = 6
     static let topBadgeSpace: CGFloat = 32
+    private static let statusFont = SafeFontSupport.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
+        ?? NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+    private static let countdownStyleCache = CountdownTextStyleCache(
+        numberColor: .white,
+        badgeColor: MSnipUITheme.rgba(0xFFFFFF9E),
+        badgeFontSize: 9.5
+    )
 
     weak var editor: LongShotSession?
     var compactStatusIfNeeded = false
@@ -58,7 +65,7 @@ final class LongShotBorderView: NSView, SurfaceRefreshable {
             GeekTheme.drawText(
                 self.statusText,
                 in: CGRect(x: 21, y: 0, width: max(20, b.width - 29), height: b.height),
-                font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold),
+                font: Self.statusFont,
                 color: MSnipUITheme.inkPrimary
             )
         }
@@ -100,8 +107,7 @@ final class LongShotBorderView: NSView, SurfaceRefreshable {
     private func resolvedStatusPillRect() -> CGRect {
         guard captureRect.width > 8, captureRect.height > 8 else { return .zero }
         let frameRect = captureRect.insetBy(dx: -1.5, dy: -1.5)
-        let statusFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
-        let tW = GeekTheme.measureTextWidth(statusText, font: statusFont)
+        let tW = GeekTheme.measureTextWidth(statusText, font: Self.statusFont)
         let pillW = compactStatusIfNeeded && ceil(tW) + 32 > bounds.width - 8 ? 24 : min(bounds.width - 8, ceil(tW) + 32)
         let pillH: CGFloat = 24
         let pillY = pinPillInsideTop ? round(frameRect.minY + 8) : max(2, frameRect.minY - pillH - 5)
@@ -207,10 +213,8 @@ final class LongShotBorderView: NSView, SurfaceRefreshable {
             ctx.strokePath()
 
             let numSize = round(side * 0.44)
-            let baseFont = NSFont.systemFont(ofSize: numSize, weight: .bold)
-            let roundedFont = baseFont.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: numSize) } ?? baseFont
             let numStr = "\(n)" as NSString
-            let numAttrs: [NSAttributedString.Key: Any] = [.font: roundedFont, .foregroundColor: NSColor.white]
+            let numAttrs = Self.countdownStyleCache.numberAttributes(forSize: numSize)
             let nSz = numStr.size(withAttributes: numAttrs)
             let yOffset: CGFloat = side >= 78 ? -5.0 : 0.0
             numStr.draw(
@@ -218,10 +222,7 @@ final class LongShotBorderView: NSView, SurfaceRefreshable {
                 withAttributes: numAttrs
             )
             if side >= 78 {
-                let capAttrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.monospacedSystemFont(ofSize: 9.5, weight: .bold),
-                    .foregroundColor: MSnipUITheme.rgba(0xFFFFFF9E)
-                ]
+                let capAttrs = Self.countdownStyleCache.badgeAttributes()
                 let cNs = countdownFormatBadge as NSString
                 let cSz = cNs.size(withAttributes: capAttrs)
                 cNs.draw(
@@ -249,6 +250,9 @@ final class LongShotPreviewView: NSView {
     static let headerH: CGFloat = 27
     static let footerH: CGFloat = 22
     static let inset: CGFloat = 9
+    private static let titleFont = SafeFontSupport.systemFont(ofSize: 11.5, weight: .semibold)
+    private static let ratioFont = SafeFontSupport.monospacedDigitSystemFont(ofSize: 10.5, weight: .bold)
+    private static let dimFont = SafeFontSupport.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
 
     override var isFlipped: Bool { true }
 
@@ -264,15 +268,13 @@ final class LongShotPreviewView: NSView {
             MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 10)
         }
 
-        (L("长图预览") as NSString).draw(at: CGPoint(x: 10, y: 7), withAttributes: [
-            .font: NSFont.systemFont(ofSize: 11.5, weight: .semibold),
-            .foregroundColor: MSnipUITheme.inkPrimary
-        ])
+        (L("长图预览") as NSString).draw(
+            at: CGPoint(x: 10, y: 7),
+            withAttributes: SafeFontSupport.textAttributes(font: Self.titleFont, color: MSnipUITheme.inkPrimary)
+        )
         if let p = preview, p.viewLengthPx > 0 {
             let badge = String(format: "%.1f×", Double(p.totalLengthPx) / Double(p.viewLengthPx)) as NSString
-            let bAttrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .bold), .foregroundColor: MSnipUITheme.success
-            ]
+            let bAttrs = SafeFontSupport.textAttributes(font: Self.ratioFont, color: MSnipUITheme.success)
             let bSz = badge.size(withAttributes: bAttrs)
             badge.draw(at: CGPoint(x: round(bounds.width - bSz.width - 10), y: 7.5), withAttributes: bAttrs)
         }
@@ -288,9 +290,7 @@ final class LongShotPreviewView: NSView {
         ctx.restoreGState()
 
         let dimStr = (pixelSize.width > 0 ? "\(pixelSize.width) × \(pixelSize.height)" : L("等待画面…")) as NSString
-        let dAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold), .foregroundColor: MSnipUITheme.inkSecondary
-        ]
+        let dAttrs = SafeFontSupport.textAttributes(font: Self.dimFont, color: MSnipUITheme.inkSecondary)
         let dSz = dimStr.size(withAttributes: dAttrs)
         dimStr.draw(at: CGPoint(x: round((bounds.width - dSz.width) * 0.5), y: bounds.height - 18), withAttributes: dAttrs)
     }
@@ -472,9 +472,12 @@ final class LongShotControlBarView: NSView, GeekAXItemOwner {
         refreshSlots()
     }
 
+    private static let labelFont = SafeFontSupport.systemFont(ofSize: 12, weight: .semibold)
+        ?? NSFont.systemFont(ofSize: 12, weight: .semibold)
+
     private static func drawLabel(_ label: String, symbol: String, in r: CGRect, color: NSColor,
                                   gap: CGFloat, alpha: CGFloat = 1) {
-        let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        let font = Self.labelFont
         let symW = GeekTheme.symbolEntry(symbol, pointSize: 11, weight: .semibold)?.pointSize.width ?? 10
         let textW = GeekTheme.measureTextWidth(label, font: font)
         let sx = GeekTheme.snap(r.midX - (symW + gap + textW) * 0.5)
